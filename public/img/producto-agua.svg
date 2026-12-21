@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600" width="800" height="600" role="img"><defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eef8fb"/>
+      <stop offset="1" stop-color="#cfe8f2"/>
+    </linearGradient>
+    <radialGradient id="crispy" cx="35%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#f7b267"/>
+      <stop offset="0.45" stop-color="#dd8231"/>
+      <stop offset="1" stop-color="#a34a15"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="600" rx="36" fill="url(#bg)"/>
+  <circle cx="690" cy="90" r="120" fill="#ffffff" opacity="0.28"/>
+  <circle cx="90" cy="520" r="150" fill="#2e9bd6" opacity="0.08"/><ellipse cx="400" cy="530" rx="130" ry="30" fill="#a9c8d6" opacity="0.55"/>
+    <g transform="translate(400 300)">
+      <rect x="-62" y="-70" width="124" height="300" rx="34" fill="#e8f6fb" stroke="#b9dce8" stroke-width="4"/>
+      <path d="M-44 -70 C-44 -110 -28 -130 -22 -170 L22 -170 C28 -130 44 -110 44 -70 Z" fill="#e8f6fb" stroke="#b9dce8" stroke-width="4"/>
+      <rect x="-26" y="-200" width="52" height="36" rx="8" fill="#2f8fd0"/>
+      <rect x="-62" y="-10" width="124" height="120" fill="#3aa0dd"/>
+      <rect x="-62" y="-10" width="124" height="120" fill="url(#canShade)"/>
+      <text x="0" y="58" text-anchor="middle" font-family="Anton, Impact, Arial Narrow, sans-serif" font-size="34" font-weight="700" fill="#ffffff">AGUA</text>
+      <path d="M-34 20 C-20 6 -6 28 8 12 C22 -2 34 18 42 6" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" opacity="0.75"/>
+      <rect x="-48" y="-160" width="12" height="70" rx="6" fill="#ffffff" opacity="0.55"/>
+    </g>
+    <defs>
+      <linearGradient id="canShade" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#000" stop-opacity="0.16"/>
+        <stop offset="0.28" stop-color="#fff" stop-opacity="0.4"/>
+        <stop offset="0.7" stop-color="#fff" stop-opacity="0"/>
+        <stop offset="1" stop-color="#000" stop-opacity="0.2"/>
+      </linearGradient>
+    </defs></svg>
