@@ -6,8 +6,8 @@ import { CartDrawer } from "@/components/site/CartDrawer";
 import { getBusinessSettings } from "@/lib/orders";
 import { Clock, MapPin, Phone } from "@/components/icons";
 
-export default function SiteLayout({ children }: { children: ReactNode }) {
-  const settings = getBusinessSettings();
+export default async function SiteLayout({ children }: { children: ReactNode }) {
+  const settings = await getBusinessSettings();
   const businessName = settings.business_name || "Pollería El Buen Sabor";
   const year = new Date().getFullYear();
 

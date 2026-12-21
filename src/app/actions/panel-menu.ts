@@ -55,7 +55,7 @@ export async function saveProductAction(form: FormData) {
         sort,
         id
       );
-      audit(user.id, "producto.actualizar", "product", id, `${name} · Bs ${(priceCents / 100).toFixed(2)}`);
+      await audit(user.id, "producto.actualizar", "product", id, `${name} · Bs ${(priceCents / 100).toFixed(2)}`);
     } else {
       const info = db
         .prepare(
@@ -63,7 +63,7 @@ export async function saveProductAction(form: FormData) {
            VALUES (?,?,?,?,?,?,?,?,?,?,?)`
         )
         .run(puestoId, category, name, variant, size, description, priceCents, costCents, image, active, sort);
-      audit(user.id, "producto.crear", "product", Number(info.lastInsertRowid), name);
+      await audit(user.id, "producto.crear", "product", Number(info.lastInsertRowid), name);
     }
   } catch (error) {
     flash("/panel/menu", "err", errorMessage(error));
@@ -82,7 +82,7 @@ export async function toggleProductAction(form: FormData) {
     | undefined;
   if (!existing) flash("/panel/menu", "err", "El producto no existe.");
   db.prepare("UPDATE products SET active = ? WHERE id = ?").run(existing.active ? 0 : 1, id);
-  audit(user.id, "producto.toggle", "product", id, `${existing.name}: ${existing.active ? "pausado" : "activo"}`);
+  await audit(user.id, "producto.toggle", "product", id, `${existing.name}: ${existing.active ? "pausado" : "activo"}`);
   revalidatePath("/panel/menu");
   revalidatePath("/");
   flash("/panel/menu", "ok", existing.active ? "Producto pausado." : "Producto activado.");
@@ -103,7 +103,7 @@ export async function savePuestoAction(form: FormData) {
     freeDelivery,
     id
   );
-  audit(user.id, "puesto.actualizar", "puesto", id, `${existing.name}: promo ${promoPercent}%, envío ${freeDelivery}`);
+  await audit(user.id, "puesto.actualizar", "puesto", id, `${existing.name}: promo ${promoPercent}%, envío ${freeDelivery}`);
   revalidatePath("/panel/menu");
   revalidatePath("/");
   flash("/panel/menu", "ok", "Puesto actualizado.");

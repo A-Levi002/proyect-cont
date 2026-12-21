@@ -20,11 +20,11 @@ import { formatBs } from "@/lib/money";
 
 export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  const settings = getBusinessSettings();
-  const puestos = getPuestos(true);
-  const products = getProducts(true);
-  const promos = getPromotions(true);
+export default async function HomePage() {
+  const settings = await getBusinessSettings();
+  const puestos = await getPuestos(true);
+  const products = await getProducts(true);
+  const promos = await getPromotions(true);
 
   const puestoPromos: Record<number, number> = {};
   for (const p of puestos) {

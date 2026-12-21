@@ -32,54 +32,49 @@ export default async function DashboardPage({
 }) {
   const sp = await searchParams;
   const user = await requirePageUser();
-  const db = getDb();
   const today = todayBolivia();
   const start = dayStartUTC(today);
   const end = dayEndUTC(today);
+  const { hasSupabase, getSupabase } = await import("@/lib/supabase");
 
-  const statusRows = db
-    .prepare(
-      "SELECT status, COUNT(*) AS n FROM orders WHERE created_at >= ? AND created_at < ? GROUP BY status"
-    )
-    .all(start, end) as { status: string; n: number }[];
+  let statusRows: { status: string; n: number }[] = [];
+  let todayTotals = { n: 0, total: 0 };
+  let activeOrders = 0;
+  let pendingPayments = 0;
+  let lowStock: { name: string; unit: string; stock: number; minStock: number }[] = [];
+
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const { data: todayOrders } = await sb.from("orders").select("status,total_cents,payment_status").gte("created_at", start).lt("created_at", end);
+    const tos = (todayOrders || []) as any[];
+    const map = new Map<string, number>();
+    for (const o of tos) map.set(o.status, (map.get(o.status) || 0) + 1);
+    statusRows = Array.from(map.entries()).map(([status, n]) => ({ status, n }));
+    todayTotals = { n: tos.length, total: tos.filter(o=>o.status!=="cancelado").reduce((s,o)=>s+Number(o.total_cents||0),0) };
+    const { count: activeCount } = await sb.from("orders").select("id", { count: "exact", head: true }).in("status", ["nuevo","preparando","listo","en_camino"]);
+    activeOrders = activeCount || 0;
+    const { count: pendingCount } = await sb.from("orders").select("id", { count: "exact", head: true }).neq("status","cancelado").eq("payment_status","pendiente");
+    pendingPayments = pendingCount || 0;
+    const { data: inv } = await sb.from("inventory_items").select("name,unit,stock,min_stock").eq("active",1);
+    lowStock = ((inv||[]) as any[]).filter(i=>Number(i.stock)<=Number(i.min_stock)).map(i=>({name:i.name,unit:i.unit,stock:Number(i.stock),minStock:Number(i.min_stock)})).slice(0,5);
+  } else {
+    const db = getDb();
+    statusRows = db.prepare("SELECT status, COUNT(*) AS n FROM orders WHERE created_at >= ? AND created_at < ? GROUP BY status").all(start, end) as { status: string; n: number }[];
+    todayTotals = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN status != 'cancelado' THEN total_cents ELSE 0 END), 0) AS total FROM orders WHERE created_at >= ? AND created_at < ?`).get(start, end) as { n: number; total: number };
+    activeOrders = (db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status IN ('nuevo','preparando','listo','en_camino')").get() as { n: number }).n;
+    pendingPayments = (db.prepare("SELECT COUNT(*) AS n FROM orders WHERE status != 'cancelado' AND payment_status = 'pendiente'").get() as { n: number }).n;
+    lowStock = (db.prepare(`SELECT name, unit, stock, min_stock AS minStock FROM inventory_items WHERE active = 1 AND stock <= min_stock ORDER BY (stock - min_stock), name LIMIT 5`).all() as { name: string; unit: string; stock: number; minStock: number }[]);
+  }
   const statusCount = (s: string) => statusRows.find((r) => r.status === s)?.n ?? 0;
-
-  const todayTotals = db
-    .prepare(
-      `SELECT COUNT(*) AS n,
-              COALESCE(SUM(CASE WHEN status != 'cancelado' THEN total_cents ELSE 0 END), 0) AS total
-       FROM orders WHERE created_at >= ? AND created_at < ?`
-    )
-    .get(start, end) as { n: number; total: number };
-
-  const activeOrders = (
-    db
-      .prepare("SELECT COUNT(*) AS n FROM orders WHERE status IN ('nuevo','preparando','listo','en_camino')")
-      .get() as { n: number }
-  ).n;
   const cancelledToday = statusCount("cancelado");
-  const pendingPayments = (
-    db
-      .prepare("SELECT COUNT(*) AS n FROM orders WHERE status != 'cancelado' AND payment_status = 'pendiente'")
-      .get() as { n: number }
-  ).n;
 
-  const recent = listOrders({ limit: 6 });
+  const recent = await listOrders({ limit: 6 });
   const isOwner = user.role === "dueno";
   const isAdmin = user.role === "admin";
   const isEmployee = user.role === "empleado";
 
-  const todaySummary = isOwner ? getFinanceSummary(today, today) : null;
-  const last7 = isOwner ? getFinanceSummary(addDays(today, -6), today) : null;
-
-  const lowStock = (isOwner || isAdmin)
-    ? (db
-        .prepare(
-          `SELECT name, unit, stock, min_stock AS minStock FROM inventory_items
-           WHERE active = 1 AND stock <= min_stock ORDER BY (stock - min_stock), name LIMIT 5`
-        )
-        .all() as { name: string; unit: string; stock: number; minStock: number }[])
-    : [];
+  const todaySummary = isOwner ? await getFinanceSummary(today, today) : null;
+  const last7 = isOwner ? await getFinanceSummary(addDays(today, -6), today) : null;
 
   const firstName = user.name.split(" ")[0];
   const roleHint = isOwner

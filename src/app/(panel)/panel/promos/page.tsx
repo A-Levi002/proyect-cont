@@ -25,7 +25,7 @@ export default async function PromosPage({
 }) {
   await requirePageUser(["admin", "dueno"]);
   const sp = await searchParams;
-  const promos = getPromotions(false);
+  const promos = await getPromotions(false);
 
   return (
     <>

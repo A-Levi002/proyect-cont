@@ -29,14 +29,14 @@ export async function saveInventoryAction(form: FormData) {
       db.prepare(
         "UPDATE inventory_items SET name=?, unit=?, stock=?, min_stock=?, cost_cents=?, active=? WHERE id=?"
       ).run(name, unit, stock, minStock, finalCost, active, id);
-      audit(user.id, "inventario.actualizar", "inventory_item", id, name);
+      await audit(user.id, "inventario.actualizar", "inventory_item", id, name);
     } else {
       const info = db
         .prepare(
           "INSERT INTO inventory_items (name, unit, stock, min_stock, cost_cents, active, created_at) VALUES (?,?,?,?,?,?,?)"
         )
         .run(name, unit, stock, minStock, costCents, active, new Date().toISOString());
-      audit(user.id, "inventario.crear", "inventory_item", Number(info.lastInsertRowid), name);
+      await audit(user.id, "inventario.crear", "inventory_item", Number(info.lastInsertRowid), name);
     }
   } catch (error) {
     flash("/panel/inventario", "err", errorMessage(error));
@@ -54,7 +54,7 @@ export async function toggleInventoryAction(form: FormData) {
     | undefined;
   if (!existing) flash("/panel/inventario", "err", "El insumo no existe.");
   db.prepare("UPDATE inventory_items SET active = ? WHERE id = ?").run(existing.active ? 0 : 1, id);
-  audit(user.id, "inventario.toggle", "inventory_item", id, existing.name);
+  await audit(user.id, "inventario.toggle", "inventory_item", id, existing.name);
   revalidatePath("/panel/inventario");
   flash("/panel/inventario", "ok", existing.active ? "Insumo desactivado." : "Insumo activado.");
 }
@@ -82,7 +82,7 @@ export async function moveStockAction(form: FormData) {
     db.prepare(
       "INSERT INTO inventory_movements (item_id, type, qty, note, user_id, created_at) VALUES (?,?,?,?,?,?)"
     ).run(itemId, type, qty, note, user.id, new Date().toISOString());
-    audit(user.id, "inventario.movimiento", "inventory_item", itemId, `${type} ${qty} ${item.unit} · ${item.name}`);
+    await audit(user.id, "inventario.movimiento", "inventory_item", itemId, `${type} ${qty} ${item.unit} · ${item.name}`);
   } catch (error) {
     flash("/panel/inventario", "err", errorMessage(error));
   }

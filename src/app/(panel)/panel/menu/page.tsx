@@ -21,8 +21,8 @@ export default async function MenuAdminPage({
   const user = await requirePageUser(["admin", "dueno"]);
   const sp = await searchParams;
   const isOwner = user.role === "dueno";
-  const puestos = getPuestos(false);
-  const products = getProducts(false);
+  const puestos = await getPuestos(false);
+  const products = await getProducts(false);
 
   return (
     <>

@@ -24,8 +24,8 @@ export default async function CajaPage({
   if (user.role === "empleado" || user.role === "admin" || user.role === "dueno") redirect("/panel?err=No+tienes+permiso+para+acceder+a+caja");
   const sp = await searchParams;
   const db = getDb();
-  const openSession = getActiveCashSession();
-  const summary = openSession ? cashSessionSummary(openSession.id) : null;
+  const openSession = await getActiveCashSession();
+  const summary = openSession ? await cashSessionSummary(openSession.id) : null;
   const expected = openSession && summary
     ? openSession.opening_cents + summary.cashSalesCents + summary.ingresosCents - summary.egresosCents
     : 0;

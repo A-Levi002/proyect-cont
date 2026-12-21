@@ -10,7 +10,7 @@ export async function quoteCartAction(
   promoCode: string,
   deliveryType: DeliveryType
 ) {
-  return priceCart(items, { promoCode, deliveryType });
+  return await priceCart(items, { promoCode, deliveryType });
 }
 
 export async function placeOrderAction(form: FormData) {
@@ -37,7 +37,7 @@ export async function placeOrderAction(form: FormData) {
   }
 
   try {
-    const result = createOrder({
+    const result = await createOrder({
       items,
       customerName,
       customerPhone,

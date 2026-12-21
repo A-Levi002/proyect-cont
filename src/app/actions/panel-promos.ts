@@ -37,7 +37,7 @@ export async function savePromoAction(form: FormData) {
       db.prepare(
         "UPDATE promotions SET code=?, description=?, kind=?, value=?, min_cents=?, active=? WHERE id=?"
       ).run(code, description, kind, value, minCents, active, id);
-      audit(user.id, "promo.actualizar", "promo", id, `${code} ${rawValue}`);
+      await audit(user.id, "promo.actualizar", "promo", id, `${code} ${rawValue}`);
     } else {
       const exists = db.prepare("SELECT 1 FROM promotions WHERE code = ?").get(code);
       if (exists) flash("/panel/promos", "err", "Ya existe un cupón con ese código.");
@@ -46,7 +46,7 @@ export async function savePromoAction(form: FormData) {
           "INSERT INTO promotions (code, description, kind, value, min_cents, active, created_at) VALUES (?,?,?,?,?,?,?)"
         )
         .run(code, description, kind, value, minCents, active, new Date().toISOString());
-      audit(user.id, "promo.crear", "promo", Number(info.lastInsertRowid), code);
+      await audit(user.id, "promo.crear", "promo", Number(info.lastInsertRowid), code);
     }
   } catch (error) {
     flash("/panel/promos", "err", errorMessage(error));
@@ -65,7 +65,7 @@ export async function togglePromoAction(form: FormData) {
     | undefined;
   if (!existing) flash("/panel/promos", "err", "El cupón no existe.");
   db.prepare("UPDATE promotions SET active = ? WHERE id = ?").run(existing.active ? 0 : 1, id);
-  audit(user.id, "promo.toggle", "promo", id, `${existing.code}: ${existing.active ? "pausado" : "activo"}`);
+  await audit(user.id, "promo.toggle", "promo", id, `${existing.code}: ${existing.active ? "pausado" : "activo"}`);
   revalidatePath("/panel/promos");
   revalidatePath("/");
   flash("/panel/promos", "ok", existing.active ? "Cupón pausado." : "Cupón activado.");
@@ -80,7 +80,7 @@ export async function deletePromoAction(form: FormData) {
     | undefined;
   if (!existing) flash("/panel/promos", "err", "El cupón no existe.");
   db.prepare("DELETE FROM promotions WHERE id = ?").run(id);
-  audit(user.id, "promo.borrar", "promo", id, existing.code);
+  await audit(user.id, "promo.borrar", "promo", id, existing.code);
   revalidatePath("/panel/promos");
   revalidatePath("/");
   flash("/panel/promos", "ok", "Cupón eliminado.");

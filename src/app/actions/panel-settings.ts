@@ -38,7 +38,7 @@ export async function saveSettingsAction(form: FormData) {
       upsert.run("open", form.get("open") ? "1" : "0");
     });
     tx();
-    audit(user.id, "ajustes.guardar", "settings", "", "Configuración del negocio actualizada");
+    await audit(user.id, "ajustes.guardar", "settings", "", "Configuración del negocio actualizada");
   } catch (error) {
     flash("/panel/ajustes", "err", errorMessage(error));
   }

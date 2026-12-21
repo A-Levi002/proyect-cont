@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { getDb } from "./db";
+import { hasSupabase, getSupabase } from "./supabase";
 import { audit } from "./auth";
 import {
   NEW_ORDER_ALPHABET,
@@ -66,32 +67,6 @@ export type PromotionRow = {
   created_at: string;
 };
 
-export function getDeliveryFeeCents(): number {
-  const row = getDb().prepare("SELECT value FROM settings WHERE key = 'delivery_fee_cents'").get() as
-    | { value: string }
-    | undefined;
-  const n = row ? parseInt(row.value, 10) : 700;
-  return Number.isFinite(n) && n >= 0 ? n : 700;
-}
-
-export function getBusinessSettings(): Record<string, string> {
-  const rows = getDb().prepare("SELECT key, value FROM settings").all() as {
-    key: string;
-    value: string;
-  }[];
-  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
-}
-
-export function getPuestos(onlyActive = true) {
-  const where = onlyActive ? "WHERE p.active = 1" : "";
-  return getDb()
-    .prepare(
-      `SELECT p.*, (SELECT MIN(pr.price_cents) FROM products pr WHERE pr.puesto_id = p.id AND pr.active = 1) AS from_cents
-       FROM puestos p ${where} ORDER BY p.sort, p.id`
-    )
-    .all() as (PuestoRow & { from_cents: number | null })[];
-}
-
 export type PuestoRow = {
   id: number;
   slug: string;
@@ -108,53 +83,113 @@ export type PuestoRow = {
   sort: number;
 };
 
-export function getProducts(onlyActive = true): ProductRow[] {
-  const where = onlyActive ? "WHERE active = 1" : "";
-  return getDb()
-    .prepare(`SELECT * FROM products ${where} ORDER BY sort, id`)
-    .all() as ProductRow[];
+function n(v: any, fallback = 0) { const x = Number(v); return Number.isFinite(x) ? x : fallback; }
+
+export async function getDeliveryFeeCents(): Promise<number> {
+  if (hasSupabase()) {
+    const { data } = await getSupabase().from("settings").select("value").eq("key", "delivery_fee_cents").maybeSingle();
+    const v = data ? parseInt(String((data as any).value), 10) : 0;
+    return Number.isFinite(v) && v >= 0 ? v : 0;
+  }
+  const row = getDb().prepare("SELECT value FROM settings WHERE key = 'delivery_fee_cents'").get() as { value: string } | undefined;
+  const v = row ? parseInt(row.value, 10) : 0;
+  return Number.isFinite(v) && v >= 0 ? v : 0;
 }
 
-export function getPromotions(onlyActive = true): PromotionRow[] {
-  const where = onlyActive ? "WHERE active = 1" : "";
-  return getDb()
-    .prepare(`SELECT * FROM promotions ${where} ORDER BY id DESC`)
-    .all() as PromotionRow[];
+export async function getBusinessSettings(): Promise<Record<string, string>> {
+  if (hasSupabase()) {
+    const { data } = await getSupabase().from("settings").select("key,value");
+    return Object.fromEntries(((data || []) as any[]).map((r) => [r.key, String(r.value)]));
+  }
+  const rows = getDb().prepare("SELECT key, value FROM settings").all() as { key: string; value: string }[];
+  return Object.fromEntries(rows.map((r) => [r.key, r.value]));
 }
 
-/**
- * Recalcula el carrito en el servidor con los precios vigentes.
- * Nunca se confía en precios que vengan del cliente.
- */
-export function priceCart(
+export async function getPuestos(onlyActive = true) {
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    let q = sb.from("puestos").select("*").order("sort").order("id");
+    if (onlyActive) q = q.eq("active", 1);
+    const { data } = await q;
+    const puestos = (data || []) as any[];
+    // get min price per puesto
+    const { data: prods } = await sb.from("products").select("puesto_id,price_cents,active");
+    const minBy: Record<number, number> = {};
+    for (const p of (prods || []) as any[]) {
+      if (!p.active || !p.puesto_id) continue;
+      minBy[p.puesto_id] = minBy[p.puesto_id] == null ? p.price_cents : Math.min(minBy[p.puesto_id], p.price_cents);
+    }
+    return puestos.map((p) => ({ ...p, from_cents: minBy[p.id] ?? null })) as (PuestoRow & { from_cents: number | null })[];
+  }
+  const where = onlyActive ? "WHERE p.active = 1" : "";
+  return getDb()
+    .prepare(`SELECT p.*, (SELECT MIN(pr.price_cents) FROM products pr WHERE pr.puesto_id = p.id AND pr.active = 1) AS from_cents
+       FROM puestos p ${where} ORDER BY p.sort, p.id`)
+    .all() as (PuestoRow & { from_cents: number | null })[];
+}
+
+export async function getProducts(onlyActive = true): Promise<ProductRow[]> {
+  if (hasSupabase()) {
+    let q = getSupabase().from("products").select("*").order("sort").order("id");
+    if (onlyActive) q = q.eq("active", 1);
+    const { data } = await q;
+    return (data || []) as ProductRow[];
+  }
+  const where = onlyActive ? "WHERE active = 1" : "";
+  return getDb().prepare(`SELECT * FROM products ${where} ORDER BY sort, id`).all() as ProductRow[];
+}
+
+export async function getPromotions(onlyActive = true): Promise<PromotionRow[]> {
+  if (hasSupabase()) {
+    let q = getSupabase().from("promotions").select("*").order("id", { ascending: false });
+    if (onlyActive) q = q.eq("active", 1);
+    const { data } = await q;
+    return (data || []) as PromotionRow[];
+  }
+  const where = onlyActive ? "WHERE active = 1" : "";
+  return getDb().prepare(`SELECT * FROM promotions ${where} ORDER BY id DESC`).all() as PromotionRow[];
+}
+
+export function itemDisplayName(l: PricedLine): string {
+  if (l.category === "pollo") return [l.puestoName || l.name, l.variant].filter(Boolean).join(" · ");
+  return [l.name, l.size].filter(Boolean).join(" · ");
+}
+
+export async function priceCart(
   items: CartInput[],
   opts: { promoCode?: string; deliveryType?: DeliveryType } = {}
-): Pricing {
-  const db = getDb();
+): Promise<Pricing> {
   const cleanItems = items
     .filter((i) => Number.isInteger(i.productId) && Number.isInteger(i.qty) && i.qty > 0)
     .map((i) => ({ productId: i.productId, qty: Math.min(i.qty, 100) }));
 
-  const empty: Pricing = {
-    lines: [],
-    subtotalCents: 0,
-    promoDiscountCents: 0,
-    couponDiscountCents: 0,
-    deliveryCents: 0,
-    totalCents: 0,
-    promoCode: "",
-    couponError: "",
-    freeDeliveryReason: "",
-  };
+  const empty: Pricing = { lines: [], subtotalCents: 0, promoDiscountCents: 0, couponDiscountCents: 0, deliveryCents: 0, totalCents: 0, promoCode: "", couponError: "", freeDeliveryReason: "" };
   if (cleanItems.length === 0) return empty;
 
-  const getProduct = db.prepare("SELECT * FROM products WHERE id = ? AND active = 1");
-  const getPuesto = db.prepare("SELECT * FROM puestos WHERE id = ?");
+  let products: ProductRow[] = [];
+  let puestos: PuestoRow[] = [];
+  let promotions: PromotionRow[] = [];
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const [pr, pu, pm] = await Promise.all([
+      sb.from("products").select("*").eq("active", 1),
+      sb.from("puestos").select("*"),
+      sb.from("promotions").select("*").eq("active", 1),
+    ]);
+    products = (pr.data || []) as any;
+    puestos = (pu.data || []) as any;
+    promotions = (pm.data || []) as any;
+  } else {
+    const db = getDb();
+    products = db.prepare("SELECT * FROM products WHERE active = 1").all() as ProductRow[];
+    puestos = db.prepare("SELECT * FROM puestos").all() as PuestoRow[];
+    promotions = db.prepare("SELECT * FROM promotions WHERE active = 1").all() as PromotionRow[];
+  }
+  const pById = new Map(products.map((p) => [p.id, p]));
+  const puestoById = new Map(puestos.map((p) => [p.id, p]));
 
   const merged = new Map<number, number>();
-  for (const item of cleanItems) {
-    merged.set(item.productId, (merged.get(item.productId) ?? 0) + item.qty);
-  }
+  for (const item of cleanItems) merged.set(item.productId, (merged.get(item.productId) ?? 0) + item.qty);
 
   const lines: PricedLine[] = [];
   let subtotal = 0;
@@ -162,20 +197,20 @@ export function priceCart(
   let anyFreeDeliveryPuesto = false;
 
   for (const [productId, qty] of merged) {
-    const p = getProduct.get(productId) as ProductRow | undefined;
+    const p = pById.get(productId);
     if (!p) continue;
     let promoPercent = 0;
     let puestoName = "";
     if (p.category === "pollo" && p.puesto_id) {
-      const puesto = getPuesto.get(p.puesto_id) as PuestoRow | undefined;
+      const puesto = puestoById.get(p.puesto_id);
       if (puesto) {
         if (!puesto.active) continue;
-        promoPercent = puesto.promo_percent;
+        promoPercent = n(puesto.promo_percent);
         puestoName = puesto.name;
         if (puesto.free_delivery) anyFreeDeliveryPuesto = true;
       }
     }
-    const lineTotal = p.price_cents * qty;
+    const lineTotal = n(p.price_cents) * qty;
     const linePromo = Math.round((lineTotal * promoPercent) / 100);
     subtotal += lineTotal;
     promoDiscount += linePromo;
@@ -184,21 +219,19 @@ export function priceCart(
       puestoId: p.puesto_id,
       puestoName,
       name: p.name,
-      variant: p.variant,
-      size: p.size,
+      variant: p.variant || "",
+      size: p.size || "",
       category: p.category,
       qty,
-      unitPriceCents: p.price_cents,
-      unitCostCents: p.cost_cents,
+      unitPriceCents: n(p.price_cents),
+      unitCostCents: n(p.cost_cents),
       lineTotalCents: lineTotal,
       promoDiscountCents: linePromo,
-      image: p.image,
+      image: p.image || "",
     });
   }
-
   if (lines.length === 0) return empty;
 
-  // ── Cupón ────────────────────────────────────────────────
   let couponDiscount = 0;
   let couponCode = "";
   let couponError = "";
@@ -206,57 +239,38 @@ export function priceCart(
   const afterPromo = subtotal - promoDiscount;
   const rawCode = (opts.promoCode || "").trim().toUpperCase();
   if (rawCode) {
-    const promo = db
-      .prepare("SELECT * FROM promotions WHERE code = ? AND active = 1")
-      .get(rawCode) as PromotionRow | undefined;
-    if (!promo) {
-      couponError = "El cupón no existe o no está vigente.";
-    } else if (afterPromo < promo.min_cents) {
-      couponError = `El cupón ${promo.code} requiere una compra mínima de Bs ${(promo.min_cents / 100).toFixed(0)}.`;
-    } else {
+    const promo = promotions.find((x) => x.code.toUpperCase() === rawCode);
+    if (!promo) couponError = "El cupón no existe o no está vigente.";
+    else if (afterPromo < n(promo.min_cents)) couponError = `El cupón ${promo.code} requiere una compra mínima de Bs ${(n(promo.min_cents) / 100).toFixed(0)}.`;
+    else {
       couponCode = promo.code;
-      if (promo.kind === "percent") {
-        couponDiscount = Math.round((afterPromo * promo.value) / 100);
-      } else if (promo.kind === "amount") {
-        couponDiscount = Math.min(promo.value, afterPromo);
-      } else if (promo.kind === "freeship") {
-        couponFreeShip = true;
-      }
+      if (promo.kind === "percent") couponDiscount = Math.round((afterPromo * n(promo.value)) / 100);
+      else if (promo.kind === "amount") couponDiscount = Math.min(n(promo.value), afterPromo);
+      else if (promo.kind === "freeship") couponFreeShip = true;
     }
   }
 
-  // ── Envío ────────────────────────────────────────────────
   const isDelivery = opts.deliveryType !== "pickup";
-  let deliveryCents = isDelivery ? getDeliveryFeeCents() : 0;
+  let deliveryCents = isDelivery ? await getDeliveryFeeCents() : 0;
   let freeDeliveryReason = "";
-  if (!isDelivery) {
-    freeDeliveryReason = "Retiro en local";
-  } else if (anyFreeDeliveryPuesto) {
-    deliveryCents = 0;
-    freeDeliveryReason = "Envío gratis por tu pedido";
-  } else if (couponFreeShip) {
-    deliveryCents = 0;
-    freeDeliveryReason = `Envío gratis con cupón ${couponCode}`;
-  }
+  if (!isDelivery) freeDeliveryReason = "Retiro en local";
+  else if (anyFreeDeliveryPuesto) { deliveryCents = 0; freeDeliveryReason = "Envío gratis por tu pedido"; }
+  else if (couponFreeShip) { deliveryCents = 0; freeDeliveryReason = `Envío gratis con cupón ${couponCode}`; }
 
-  const total = Math.max(0, afterPromo - couponDiscount + deliveryCents);
-
-  return {
-    lines,
-    subtotalCents: subtotal,
-    promoDiscountCents: promoDiscount,
-    couponDiscountCents: couponDiscount,
-    deliveryCents,
-    totalCents: total,
-    promoCode: couponCode,
-    couponError,
-    freeDeliveryReason,
-  };
+  return { lines, subtotalCents: subtotal, promoDiscountCents: promoDiscount, couponDiscountCents: couponDiscount, deliveryCents, totalCents: Math.max(0, afterPromo - couponDiscount + deliveryCents), promoCode: couponCode, couponError, freeDeliveryReason };
 }
 
-// ── Códigos y creación de pedidos ─────────────────────────────
-
-function generateOrderCode(): string {
+async function generateOrderCode(): Promise<string> {
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    for (let attempt = 0; attempt < 30; attempt++) {
+      let code = "PB-";
+      for (let i = 0; i < 5; i++) code += NEW_ORDER_ALPHABET[randomInt(NEW_ORDER_ALPHABET.length)];
+      const { data } = await sb.from("orders").select("id").eq("code", code).maybeSingle();
+      if (!data) return code;
+    }
+    return "PB-" + Date.now().toString(36).toUpperCase().slice(-5);
+  }
   const db = getDb();
   const exists = db.prepare("SELECT 1 FROM orders WHERE code = ?");
   for (let attempt = 0; attempt < 30; attempt++) {
@@ -281,295 +295,232 @@ export type CreateOrderInput = {
   createdBy?: number | null;
 };
 
-export function itemDisplayName(l: PricedLine): string {
-  if (l.category === "pollo") {
-    return [l.puestoName || l.name, l.variant].filter(Boolean).join(" · ");
-  }
-  return [l.name, l.size].filter(Boolean).join(" · ");
-}
-
-export function createOrder(
+export async function createOrder(
   input: CreateOrderInput,
   opts: { markPaid?: boolean; cashSessionId?: number | null } = {}
-): { id: number; code: string; totalCents: number } {
-  const db = getDb();
+): Promise<{ id: number; code: string; totalCents: number }> {
   const now = new Date().toISOString();
   const channel = input.channel ?? "web";
   const markPaid = opts.markPaid ?? false;
-
-  const pricing = priceCart(input.items, {
-    promoCode: input.promoCode,
-    deliveryType: input.deliveryType,
-  });
+  const pricing = await priceCart(input.items, { promoCode: input.promoCode, deliveryType: input.deliveryType });
   if (pricing.lines.length === 0) throw new Error("El pedido no tiene productos válidos.");
   if (pricing.couponError) throw new Error(pricing.couponError);
+  const code = await generateOrderCode();
 
-  const code = generateOrderCode();
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    let cashSessionId = opts.cashSessionId ?? null;
+    if (markPaid && !cashSessionId) {
+      const { data: sess } = await sb.from("cash_sessions").select("id").eq("status", "abierta").order("id", { ascending: false }).limit(1).maybeSingle();
+      cashSessionId = (sess as any)?.id ?? null;
+    }
+    const { data: order, error } = await sb.from("orders").insert({
+      code, status: "nuevo", channel, customer_name: input.customerName.trim(), customer_phone: input.customerPhone.trim(),
+      delivery_type: input.deliveryType, address: input.address?.trim() ?? "", reference: input.reference?.trim() ?? "",
+      payment_method: input.paymentMethod, payment_status: markPaid ? "pagado" : "pendiente", promo_code: pricing.promoCode,
+      subtotal_cents: pricing.subtotalCents, promo_discount_cents: pricing.promoDiscountCents, coupon_discount_cents: pricing.couponDiscountCents,
+      delivery_cents: pricing.deliveryCents, total_cents: pricing.totalCents, notes: input.notes?.trim() ?? "",
+      cash_session_id: cashSessionId, created_by: input.createdBy ?? null, created_at: now, updated_at: now,
+    }).select("id").single();
+    if (error || !order) throw new Error(error?.message || "No se pudo crear el pedido.");
+    const orderId = (order as any).id as number;
+    const itemsPayload = pricing.lines.map((l) => ({
+      order_id: orderId, product_id: l.productId, name: itemDisplayName(l), category: l.category, qty: l.qty,
+      unit_price_cents: l.unitPriceCents, unit_cost_cents: l.unitCostCents, line_total_cents: l.lineTotalCents,
+    }));
+    const { error: itemsErr } = await sb.from("order_items").insert(itemsPayload);
+    if (itemsErr) throw new Error(itemsErr.message);
+    await sb.from("order_events").insert({ order_id: orderId, status: "nuevo", note: channel === "web" ? "Pedido recibido desde la web" : "Pedido registrado en mostrador", user_id: input.createdBy ?? null, created_at: now });
+    if (markPaid) {
+      await sb.from("order_events").insert({ order_id: orderId, status: "pagado", note: "Pago confirmado al registrar", user_id: input.createdBy ?? null, created_at: now });
+    }
+    return { id: orderId, code, totalCents: pricing.totalCents };
+  }
 
-  const insert = db.transaction(() => {
-    const openSession = db
-      .prepare("SELECT id FROM cash_sessions WHERE status = 'abierta' ORDER BY id DESC LIMIT 1")
-      .get() as { id: number } | undefined;
-
-    const info = db
-      .prepare(
-        `INSERT INTO orders (
+  const db = getDb();
+  const tx = db.transaction(() => {
+    const openSession = db.prepare("SELECT id FROM cash_sessions WHERE status = 'abierta' ORDER BY id DESC LIMIT 1").get() as { id: number } | undefined;
+    const info = db.prepare(`INSERT INTO orders (
           code, status, channel, customer_name, customer_phone, delivery_type, address, reference,
           payment_method, payment_status, promo_code, subtotal_cents, promo_discount_cents,
           coupon_discount_cents, delivery_cents, total_cents, notes, cash_session_id, created_by, created_at, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-      )
-      .run(
-        code,
-        "nuevo",
-        channel,
-        input.customerName.trim(),
-        input.customerPhone.trim(),
-        input.deliveryType,
-        input.address?.trim() ?? "",
-        input.reference?.trim() ?? "",
-        input.paymentMethod,
-        markPaid ? "pagado" : "pendiente",
-        pricing.promoCode,
-        pricing.subtotalCents,
-        pricing.promoDiscountCents,
-        pricing.couponDiscountCents,
-        pricing.deliveryCents,
-        pricing.totalCents,
-        input.notes?.trim() ?? "",
-        opts.cashSessionId ?? (markPaid && openSession ? openSession.id : null),
-        input.createdBy ?? null,
-        now,
-        now
-      );
-
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      code, "nuevo", channel, input.customerName.trim(), input.customerPhone.trim(), input.deliveryType,
+      input.address?.trim() ?? "", input.reference?.trim() ?? "", input.paymentMethod, markPaid ? "pagado" : "pendiente",
+      pricing.promoCode, pricing.subtotalCents, pricing.promoDiscountCents, pricing.couponDiscountCents, pricing.deliveryCents, pricing.totalCents,
+      input.notes?.trim() ?? "", opts.cashSessionId ?? (markPaid && openSession ? openSession.id : null), input.createdBy ?? null, now, now
+    );
     const orderId = Number(info.lastInsertRowid);
-    const insertItem = db.prepare(
-      `INSERT INTO order_items (order_id, product_id, name, category, qty, unit_price_cents, unit_cost_cents, line_total_cents)
-       VALUES (?,?,?,?,?,?,?,?)`
-    );
-    for (const l of pricing.lines) {
-      insertItem.run(
-        orderId,
-        l.productId,
-        itemDisplayName(l),
-        l.category,
-        l.qty,
-        l.unitPriceCents,
-        l.unitCostCents,
-        l.lineTotalCents
-      );
-    }
-    db.prepare(
-      "INSERT INTO order_events (order_id, status, note, user_id, created_at) VALUES (?,?,?,?,?)"
-    ).run(orderId, "nuevo", "Pedido recibido", input.createdBy ?? null, now);
-    audit(
-      input.createdBy ?? null,
-      "pedido.crear",
-      "order",
-      orderId,
-      `Pedido ${code} · Bs ${(pricing.totalCents / 100).toFixed(2)}`
-    );
+    const insertItem = db.prepare(`INSERT INTO order_items (order_id, product_id, name, category, qty, unit_price_cents, unit_cost_cents, line_total_cents) VALUES (?,?,?,?,?,?,?,?)`);
+    for (const l of pricing.lines) insertItem.run(orderId, l.productId, itemDisplayName(l), l.category, l.qty, l.unitPriceCents, l.unitCostCents, l.lineTotalCents);
+    db.prepare("INSERT INTO order_events (order_id, status, note, user_id, created_at) VALUES (?,?,?,?,?)").run(orderId, "nuevo", channel === "web" ? "Pedido recibido desde la web" : "Pedido registrado en mostrador", input.createdBy ?? null, now);
+    if (markPaid) db.prepare("INSERT INTO order_events (order_id, status, note, user_id, created_at) VALUES (?,?,?,?,?)").run(orderId, "pagado", "Pago confirmado al registrar", input.createdBy ?? null, now);
     return orderId;
   });
-
-  const orderId = insert();
+  const orderId = tx();
   return { id: orderId, code, totalCents: pricing.totalCents };
 }
 
-// ── Consultas y cambios de estado ─────────────────────────────
+export type OrderRow = any;
+export type OrderItemRow = any;
+export type OrderEventRow = any;
 
-export type OrderRow = {
-  id: number;
-  code: string;
-  status: OrderStatus;
-  channel: string;
-  customer_name: string;
-  customer_phone: string;
-  delivery_type: DeliveryType;
-  address: string;
-  reference: string;
-  payment_method: PaymentMethod;
-  payment_status: "pendiente" | "pagado";
-  promo_code: string;
-  subtotal_cents: number;
-  promo_discount_cents: number;
-  coupon_discount_cents: number;
-  delivery_cents: number;
-  total_cents: number;
-  notes: string;
-  cash_session_id: number | null;
-  created_by: number | null;
-  created_at: string;
-  updated_at: string;
-};
-
-export type OrderItemRow = {
-  id: number;
-  order_id: number;
-  product_id: number | null;
-  name: string;
-  category: string;
-  qty: number;
-  unit_price_cents: number;
-  unit_cost_cents: number;
-  line_total_cents: number;
-};
-
-export type OrderEventRow = {
-  id: number;
-  order_id: number;
-  status: string;
-  note: string;
-  user_id: number | null;
-  created_at: string;
-};
-
-function loadOrder(where: string, value: string | number) {
+export async function getOrderByCode(code: string) {
+  const normalized = code.trim().toUpperCase();
+  if (!normalized) return null;
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const { data: order } = await sb.from("orders").select("*").eq("code", normalized).maybeSingle();
+    if (!order) return null;
+    const [{ data: items }, { data: events }] = await Promise.all([
+      sb.from("order_items").select("*").eq("order_id", (order as any).id).order("id"),
+      sb.from("order_events").select("*").eq("order_id", (order as any).id).order("created_at").order("id"),
+    ]);
+    return { order, items: items || [], events: events || [] };
+  }
   const db = getDb();
-  const order = db.prepare(`SELECT * FROM orders WHERE ${where} = ?`).get(value) as OrderRow | undefined;
+  const order = db.prepare("SELECT * FROM orders WHERE code = ?").get(normalized);
   if (!order) return null;
-  const items = db
-    .prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id")
-    .all(order.id) as OrderItemRow[];
-  const events = db
-    .prepare(
-      `SELECT e.*, u.name AS user_name FROM order_events e
-       LEFT JOIN users u ON u.id = e.user_id
-       WHERE e.order_id = ? ORDER BY e.id`
-    )
-    .all(order.id) as (OrderEventRow & { user_name: string | null })[];
+  const items = db.prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id").all((order as any).id);
+  const events = db.prepare("SELECT * FROM order_events WHERE order_id = ? ORDER BY created_at, id").all((order as any).id);
   return { order, items, events };
 }
 
-export function getOrderByCode(code: string) {
-  if (!code) return null;
-  return loadOrder("code", code.trim().toUpperCase());
-}
-
-export function getOrderById(id: number) {
-  return loadOrder("id", id);
-}
-
-export type OrderListItem = {
-  id: number;
-  code: string;
-  created_at: string;
-  customer_name: string;
-  customer_phone: string;
-  channel: string;
-  delivery_type: DeliveryType;
-  status: OrderStatus;
-  payment_method: PaymentMethod;
-  payment_status: string;
-  total_cents: number;
-};
-
-export function listOrders(opts: {
-  status?: string;
-  search?: string;
-  limit?: number;
-} = {}): OrderListItem[] {
+export async function getOrderById(id: number) {
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const { data: order } = await sb.from("orders").select("*").eq("id", id).maybeSingle();
+    if (!order) return null;
+    const [{ data: items }, { data: events }] = await Promise.all([
+      sb.from("order_items").select("*").eq("order_id", id).order("id"),
+      sb.from("order_events").select("*").eq("order_id", id).order("created_at").order("id"),
+    ]);
+    return { order, items: items || [], events: events || [] };
+  }
   const db = getDb();
-  const clauses: string[] = [];
-  const params: (string | number)[] = [];
-  if (opts.status && opts.status !== "todos") {
-    clauses.push("o.status = ?");
-    params.push(opts.status);
-  }
-  if (opts.search) {
-    clauses.push("(o.code LIKE ? OR o.customer_name LIKE ? OR o.customer_phone LIKE ?)");
-    const q = `%${opts.search}%`;
-    params.push(q, q, q);
-  }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(id);
+  if (!order) return null;
+  const items = db.prepare("SELECT * FROM order_items WHERE order_id = ? ORDER BY id").all(id);
+  const events = db.prepare("SELECT * FROM order_events WHERE order_id = ? ORDER BY created_at, id").all(id);
+  return { order, items, events };
+}
+
+export async function listOrders(opts: { status?: string; search?: string; limit?: number } = {}) {
   const limit = Math.min(Math.max(opts.limit ?? 100, 1), 300);
-  return db
-    .prepare(
-      `SELECT o.id, o.code, o.created_at, o.customer_name, o.customer_phone, o.channel, o.delivery_type,
-              o.status, o.payment_method, o.payment_status, o.total_cents
-       FROM orders o ${where} ORDER BY o.id DESC LIMIT ${limit}`
-    )
-    .all(...params) as OrderListItem[];
-}
-
-export function updateOrderStatus(
-  orderId: number,
-  status: OrderStatus,
-  userId: number,
-  note = ""
-): OrderRow {
-  const db = getDb();
-  const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(orderId) as OrderRow | undefined;
-  if (!order) throw new Error("Pedido no encontrado.");
-  if (order.status === status) return order;
-  if (order.status === "cancelado") throw new Error("Un pedido cancelado no se puede modificar.");
-  if (status === "cancelado" && order.status === "entregado") {
-    throw new Error("Un pedido entregado no se puede cancelar.");
+  if (hasSupabase()) {
+    let q = getSupabase().from("orders").select("*").order("created_at", { ascending: false }).limit(limit);
+    if (opts.status) q = q.eq("status", opts.status);
+    if (opts.search) {
+      const s = opts.search.trim();
+      // simple filter: code or name or phone
+      q = q.or(`code.ilike.%${s}%,customer_name.ilike.%${s}%,customer_phone.ilike.%${s}%`);
+    }
+    const { data } = await q;
+    return (data || []) as any[];
   }
-
-  const now = new Date().toISOString();
-  db.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").run(status, now, orderId);
-  db.prepare(
-    "INSERT INTO order_events (order_id, status, note, user_id, created_at) VALUES (?,?,?,?,?)"
-  ).run(orderId, status, note || ORDER_STATUS_LABELS[status], userId, now);
-  audit(userId, "pedido.estado", "order", orderId, `${order.code}: ${order.status} → ${status}`);
-  return { ...order, status, updated_at: now };
+  const db = getDb();
+  const where: string[] = [];
+  const params: any[] = [];
+  if (opts.status) { where.push("status = ?"); params.push(opts.status); }
+  if (opts.search) { where.push("(code LIKE ? OR customer_name LIKE ? OR customer_phone LIKE ?)"); const s = `%${opts.search.trim()}%`; params.push(s,s,s); }
+  const sql = `SELECT * FROM orders ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY datetime(created_at) DESC LIMIT ?`;
+  params.push(limit);
+  return db.prepare(sql).all(...params) as any[];
 }
 
-export function setOrderPaid(orderId: number, paid: boolean, userId: number) {
+export async function updateOrderStatus(orderId: number, status: OrderStatus, userId: number | null, note = "") {
+  const now = new Date().toISOString();
+  if (!(status in ORDER_STATUS_LABELS)) throw new Error("Estado inválido.");
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const { data: order } = await sb.from("orders").select("id,status").eq("id", orderId).maybeSingle();
+    if (!order) throw new Error("Pedido no encontrado.");
+    if ((order as any).status === status) return;
+    await sb.from("orders").update({ status, updated_at: now }).eq("id", orderId);
+    await sb.from("order_events").insert({ order_id: orderId, status, note: note || `Estado: ${ORDER_STATUS_LABELS[status]}`, user_id: userId, created_at: now });
+    await audit(userId, "pedido.estado", "order", orderId, `${(order as any).status} -> ${status}`);
+    return;
+  }
   const db = getDb();
-  const order = db.prepare("SELECT * FROM orders WHERE id = ?").get(orderId) as OrderRow | undefined;
+  const order = db.prepare("SELECT status FROM orders WHERE id = ?").get(orderId) as { status: string } | undefined;
   if (!order) throw new Error("Pedido no encontrado.");
+  if (order.status === status) return;
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE orders SET status = ?, updated_at = ? WHERE id = ?").run(status, now, orderId);
+    db.prepare("INSERT INTO order_events (order_id, status, note, user_id, created_at) VALUES (?,?,?,?,?)").run(orderId, status, note || `Estado: ${ORDER_STATUS_LABELS[status]}`, userId, now);
+  });
+  tx();
+  await audit(userId, "pedido.estado", "order", orderId, `${order.status} -> ${status}`);
+}
+
+export async function setOrderPaid(orderId: number, paid: boolean, userId: number | null) {
   const now = new Date().toISOString();
-  db.prepare("UPDATE orders SET payment_status = ?, updated_at = ? WHERE id = ?").run(
-    paid ? "pagado" : "pendiente",
-    now,
-    orderId
-  );
-  db.prepare(
-    "INSERT INTO order_events (order_id, status, note, user_id, created_at) VALUES (?,?,?,?,?)"
-  ).run(orderId, order.status, paid ? "Pago confirmado" : "Pago marcado como pendiente", userId, now);
-  audit(userId, "pedido.pago", "order", orderId, `${order.code}: ${paid ? "pagado" : "pendiente"}`);
-}
-
-export function getActiveCashSession() {
-  return getDb()
-    .prepare("SELECT * FROM cash_sessions WHERE status = 'abierta' ORDER BY id DESC LIMIT 1")
-    .get() as CashSessionRow | undefined;
-}
-
-export type CashSessionRow = {
-  id: number;
-  opening_cents: number;
-  closing_cents: number | null;
-  expected_cents: number | null;
-  difference_cents: number | null;
-  status: "abierta" | "cerrada";
-  notes: string;
-  opened_by: number | null;
-  closed_by: number | null;
-  opened_at: string;
-  closed_at: string | null;
-};
-
-export function cashSessionSummary(sessionId: number) {
+  const status = paid ? "pagado" : "pendiente";
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const { data: order } = await sb.from("orders").select("id,payment_status,cash_session_id,total_cents").eq("id", orderId).maybeSingle();
+    if (!order) throw new Error("Pedido no encontrado.");
+    let cashSessionId = (order as any).cash_session_id;
+    if (paid && !cashSessionId) {
+      const { data: sess } = await sb.from("cash_sessions").select("id").eq("status", "abierta").order("id", { ascending: false }).limit(1).maybeSingle();
+      cashSessionId = (sess as any)?.id ?? null;
+    }
+    await sb.from("orders").update({ payment_status: status, cash_session_id: cashSessionId, updated_at: now }).eq("id", orderId);
+    await sb.from("order_events").insert({ order_id: orderId, status: paid ? "pagado" : "pendiente_pago", note: paid ? "Pago confirmado" : "Pago marcado como pendiente", user_id: userId, created_at: now });
+    await audit(userId, "pedido.pago", "order", orderId, status);
+    return;
+  }
   const db = getDb();
-  const sales = db
-    .prepare(
-      `SELECT COUNT(*) AS ordersCount,
-              COALESCE(SUM(CASE WHEN payment_method = 'efectivo' THEN total_cents ELSE 0 END),0) AS cashSalesCents,
-              COALESCE(SUM(total_cents),0) AS totalSalesCents
-       FROM orders WHERE cash_session_id = ? AND status != 'cancelado'`
-    )
-    .get(sessionId) as { ordersCount: number; cashSalesCents: number; totalSalesCents: number };
-  const movements = db
-    .prepare(
-      `SELECT
-         COALESCE(SUM(CASE WHEN type = 'ingreso' THEN amount_cents ELSE 0 END),0) AS ingresosCents,
-         COALESCE(SUM(CASE WHEN type = 'egreso' THEN amount_cents ELSE 0 END),0) AS egresosCents
-       FROM cash_movements WHERE session_id = ?`
-    )
-    .get(sessionId) as { ingresosCents: number; egresosCents: number };
-  return { ...sales, ...movements };
+  const order = db.prepare("SELECT payment_status, cash_session_id, total_cents FROM orders WHERE id = ?").get(orderId) as any;
+  if (!order) throw new Error("Pedido no encontrado.");
+  let cashSessionId = order.cash_session_id;
+  if (paid && !cashSessionId) {
+    const sess = db.prepare("SELECT id FROM cash_sessions WHERE status = 'abierta' ORDER BY id DESC LIMIT 1").get() as { id: number } | undefined;
+    cashSessionId = sess?.id ?? null;
+  }
+  const tx = db.transaction(() => {
+    db.prepare("UPDATE orders SET payment_status = ?, cash_session_id = ?, updated_at = ? WHERE id = ?").run(status, cashSessionId, now, orderId);
+    db.prepare("INSERT INTO order_events (order_id, status, note, user_id, created_at) VALUES (?,?,?,?,?)").run(orderId, paid ? "pagado" : "pendiente_pago", paid ? "Pago confirmado" : "Pago marcado como pendiente", userId, now);
+  });
+  tx();
+  await audit(userId, "pedido.pago", "order", orderId, status);
+}
+
+export async function getActiveCashSession() {
+  if (hasSupabase()) {
+    const { data } = await getSupabase().from("cash_sessions").select("*").eq("status", "abierta").order("id", { ascending: false }).limit(1).maybeSingle();
+    return data as any;
+  }
+  return getDb().prepare("SELECT * FROM cash_sessions WHERE status = 'abierta' ORDER BY id DESC LIMIT 1").get() as any;
+}
+
+export async function cashSessionSummary(sessionId: number) {
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const { data: session } = await sb.from("cash_sessions").select("*").eq("id", sessionId).maybeSingle();
+    if (!session) return null;
+    const { data: orders } = await sb.from("orders").select("id,total_cents,payment_method").eq("cash_session_id", sessionId).eq("payment_status", "pagado").neq("status", "cancelado");
+    const { data: movs } = await sb.from("cash_movements").select("type,amount_cents").eq("session_id", sessionId);
+    const paidOrders = (orders || []) as any[];
+    const cashSalesCents = paidOrders.filter((o) => o.payment_method === "efectivo").reduce((s, o) => s + n(o.total_cents), 0);
+    const qrSalesCents = paidOrders.filter((o) => o.payment_method === "qr").reduce((s, o) => s + n(o.total_cents), 0);
+    const ingresosCents = (movs || []).filter((m: any) => m.type === "ingreso").reduce((s: number, m: any) => s + n(m.amount_cents), 0);
+    const egresosCents = (movs || []).filter((m: any) => m.type === "egreso").reduce((s: number, m: any) => s + n(m.amount_cents), 0);
+    const expectedCents = n((session as any).opening_cents) + cashSalesCents + ingresosCents - egresosCents;
+    return { session, cashSalesCents, qrSalesCents, ingresosCents, egresosCents, expectedCents, paidOrdersCount: paidOrders.length };
+  }
+  const db = getDb();
+  const session = db.prepare("SELECT * FROM cash_sessions WHERE id = ?").get(sessionId) as any;
+  if (!session) return null;
+  const sales = db.prepare(`SELECT
+      COALESCE(SUM(CASE WHEN payment_method='efectivo' THEN total_cents ELSE 0 END),0) AS cashSalesCents,
+      COALESCE(SUM(CASE WHEN payment_method='qr' THEN total_cents ELSE 0 END),0) AS qrSalesCents,
+      COUNT(*) AS paidOrdersCount
+    FROM orders WHERE cash_session_id = ? AND payment_status = 'pagado' AND status != 'cancelado'`).get(sessionId) as any;
+  const movs = db.prepare(`SELECT
+      COALESCE(SUM(CASE WHEN type='ingreso' THEN amount_cents ELSE 0 END),0) AS ingresosCents,
+      COALESCE(SUM(CASE WHEN type='egreso' THEN amount_cents ELSE 0 END),0) AS egresosCents
+    FROM cash_movements WHERE session_id = ?`).get(sessionId) as any;
+  const expectedCents = session.opening_cents + sales.cashSalesCents + movs.ingresosCents - movs.egresosCents;
+  return { session, ...sales, ...movs, expectedCents };
 }

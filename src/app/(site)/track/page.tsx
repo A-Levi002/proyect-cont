@@ -60,7 +60,7 @@ export default async function TrackPage({
 }) {
   const sp = await searchParams;
   const code = (sp.code || "").trim().toUpperCase();
-  const data = code ? getOrderByCode(code) : null;
+  const data = code ? await getOrderByCode(code) : null;
 
   const steps: OrderStatus[] =
     data?.order.delivery_type === "pickup"
@@ -141,7 +141,7 @@ export default async function TrackPage({
                         </span>
                         <div className="track-step-body">
                           <strong>{meta.label}</strong>
-                          <span>{meta.description[data.order.delivery_type]}</span>
+                          <span>{meta.description[data.order.delivery_type as keyof typeof meta.description]}</span>
                           {event && (
                             <span style={{ display: "block", marginTop: 2 }}>
                               {formatDateTimeBo(event.created_at)}

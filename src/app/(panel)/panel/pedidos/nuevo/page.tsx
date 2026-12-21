@@ -19,12 +19,18 @@ export default async function NuevoPedidoPage({
   const user = await requirePageUser();
   if (user.role === "empleado" || user.role === "admin" || user.role === "dueno") redirect("/panel/pedidos?err=No+tienes+permiso+para+registrar+pedidos");
   const sp = await searchParams;
-  const products = getProducts(true);
-  const deliveryFeeCents = getDeliveryFeeCents();
+  const products = await getProducts(true);
+  const deliveryFeeCents = await getDeliveryFeeCents();
 
-  const freePuestoIds = (
-    getDb().prepare("SELECT id FROM puestos WHERE active = 1 AND free_delivery = 1").all() as { id: number }[]
-  ).map((p) => p.id);
+  let freePuestoIds: number[] = [];
+  const { hasSupabase, getSupabase } = await import("@/lib/supabase");
+  if (hasSupabase()) {
+    const { data } = await getSupabase().from("puestos").select("id").eq("active",1).eq("free_delivery",1);
+    freePuestoIds = ((data||[]) as any[]).map(p=>p.id);
+  } else {
+    const db = getDb();
+    freePuestoIds = (db.prepare("SELECT id FROM puestos WHERE active = 1 AND free_delivery = 1").all() as { id: number }[]).map((p) => p.id);
+  }
   const freeDeliveryProductIds = products
     .filter((p) => p.puesto_id !== null && freePuestoIds.includes(p.puesto_id))
     .map((p) => p.id);

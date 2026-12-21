@@ -39,7 +39,7 @@ export default async function IaPage({
   let to = sp.to && DATE_RE.test(sp.to) ? sp.to : todayBolivia();
   if (from > to) [from, to] = [to, from];
 
-  const summary = getFinanceSummary(from, to);
+  const summary = await getFinanceSummary(from, to);
   const report = buildAiReport(summary);
 
   return (

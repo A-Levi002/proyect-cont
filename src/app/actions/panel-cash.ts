@@ -17,7 +17,7 @@ function destination(form: FormData, fallback: string): string {
 export async function openCashAction(form: FormData) {
   const user = await requireActionUser();
   const opening = cents(form, "opening");
-  if (getActiveCashSession()) flash("/panel/caja", "err", "Ya hay una caja abierta. Cerrala antes de abrir otra.");
+  if (await getActiveCashSession()) flash("/panel/caja", "err", "Ya hay una caja abierta. Cerrala antes de abrir otra.");
   if (opening < 0) flash("/panel/caja", "err", "El monto de apertura no puede ser negativo.");
 
   const db = getDb();
@@ -25,7 +25,7 @@ export async function openCashAction(form: FormData) {
     db.prepare(
       "INSERT INTO cash_sessions (opening_cents, status, notes, opened_by, opened_at) VALUES (?, 'abierta', ?, ?, ?)"
     ).run(opening, str(form, "notes"), user.id, new Date().toISOString());
-    audit(user.id, "caja.abrir", "cash_session", 0, `Apertura Bs ${(opening / 100).toFixed(2)}`);
+    await audit(user.id, "caja.abrir", "cash_session", 0, `Apertura Bs ${(opening / 100).toFixed(2)}`);
   } catch (error) {
     flash("/panel/caja", "err", errorMessage(error));
   }
@@ -36,10 +36,10 @@ export async function openCashAction(form: FormData) {
 
 export async function closeCashAction(form: FormData) {
   const user = await requireActionUser();
-  const session = getActiveCashSession();
+  const session = await getActiveCashSession();
   if (!session) flash("/panel/caja", "err", "No hay una caja abierta.");
   const counted = cents(form, "counted");
-  const summary = cashSessionSummary(session.id);
+  const summary = await cashSessionSummary(session.id);
   const expected = session.opening_cents + summary.cashSalesCents + summary.ingresosCents - summary.egresosCents;
   const difference = counted - expected;
 
@@ -57,7 +57,7 @@ export async function closeCashAction(form: FormData) {
       new Date().toISOString(),
       session.id
     );
-    audit(
+    await audit(
       user.id,
       "caja.cerrar",
       "cash_session",
@@ -74,7 +74,7 @@ export async function closeCashAction(form: FormData) {
 
 export async function addCashMovementAction(form: FormData) {
   const user = await requireActionUser();
-  const session = getActiveCashSession();
+  const session = await getActiveCashSession();
   if (!session) flash("/panel/caja", "err", "Abrí la caja para registrar movimientos.");
   const type = str(form, "type", "ingreso");
   const amount = cents(form, "amount");
@@ -88,7 +88,7 @@ export async function addCashMovementAction(form: FormData) {
     db.prepare(
       "INSERT INTO cash_movements (session_id, type, amount_cents, concept, user_id, created_at) VALUES (?,?,?,?,?,?)"
     ).run(session.id, type, amount, concept, user.id, new Date().toISOString());
-    audit(user.id, "caja.movimiento", "cash_movement", 0, `${type}: ${concept} Bs ${(amount / 100).toFixed(2)}`);
+    await audit(user.id, "caja.movimiento", "cash_movement", 0, `${type}: ${concept} Bs ${(amount / 100).toFixed(2)}`);
   } catch (error) {
     flash("/panel/caja", "err", errorMessage(error));
   }
@@ -113,7 +113,7 @@ export async function addExpenseAction(form: FormData) {
     db.prepare(
       "INSERT INTO expenses (category, amount_cents, description, user_id, spent_at, created_at) VALUES (?,?,?,?,?,?)"
     ).run(category, amount, description, user.id, spentAt, new Date().toISOString());
-    audit(user.id, "gasto.crear", "expense", 0, `${category}: ${description} Bs ${(amount / 100).toFixed(2)}`);
+    await audit(user.id, "gasto.crear", "expense", 0, `${category}: ${description} Bs ${(amount / 100).toFixed(2)}`);
   } catch (error) {
     flash(target, "err", errorMessage(error));
   }
@@ -132,7 +132,7 @@ export async function deleteExpenseAction(form: FormData) {
     | undefined;
   if (!existing) flash(target, "err", "El gasto no existe.");
   db.prepare("DELETE FROM expenses WHERE id = ?").run(id);
-  audit(user.id, "gasto.borrar", "expense", id, `${existing.category}: ${existing.description}`);
+  await audit(user.id, "gasto.borrar", "expense", id, `${existing.category}: ${existing.description}`);
   revalidatePath("/panel/finanzas");
   revalidatePath("/panel/reportes");
   flash(target, "ok", "Gasto eliminado.");

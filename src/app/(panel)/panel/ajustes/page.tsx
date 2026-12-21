@@ -18,8 +18,8 @@ export default async function AjustesPage({
 }) {
   const user = await requirePageUser(["dueno"]);
   const sp = await searchParams;
-  const settings = getBusinessSettings();
-  const deliveryFee = getDeliveryFeeCents();
+  const settings = await getBusinessSettings();
+  const deliveryFee = await getDeliveryFeeCents();
 
   return (
     <>

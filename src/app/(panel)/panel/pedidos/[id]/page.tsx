@@ -39,13 +39,14 @@ export default async function PedidoDetailPage({
   const { id } = await params;
   const sp = await searchParams;
   const numericId = Number(id);
-  const data = Number.isInteger(numericId) ? getOrderById(numericId) : null;
+  const data = Number.isInteger(numericId) ? await getOrderById(numericId) : null;
   if (!data) notFound();
 
   const { order, items, events } = data;
-  const done = order.status === "entregado" || order.status === "cancelado";
-  let next: OrderStatus | null = NEXT_STATUS[order.status] ?? null;
-  if (order.status === "listo" && order.delivery_type === "pickup") next = "entregado";
+  const status = order.status as OrderStatus;
+  const done = status === "entregado" || status === "cancelado";
+  let next: OrderStatus | null = NEXT_STATUS[status] ?? null;
+  if (status === "listo" && order.delivery_type === "pickup") next = "entregado";
   const redirectTo = `/panel/pedidos/${order.id}`;
 
   return (

@@ -45,14 +45,21 @@ export default async function PedidosPage({
   const statusFilter = sp.status && ORDER_STATUSES.includes(sp.status as OrderStatus) ? sp.status : "todos";
   const q = (sp.q || "").trim();
 
-  const db = getDb();
-  const countRows = db
-    .prepare("SELECT status, COUNT(*) AS n FROM orders GROUP BY status")
-    .all() as { status: string; n: number }[];
+  let countRows: { status: string; n: number }[] = [];
+  const { hasSupabase, getSupabase } = await import("@/lib/supabase");
+  if (hasSupabase()) {
+    const { data } = await getSupabase().from("orders").select("status");
+    const map = new Map<string, number>();
+    for (const o of (data||[]) as any[]) map.set(o.status, (map.get(o.status)||0)+1);
+    countRows = Array.from(map.entries()).map(([status,n])=>({status,n}));
+  } else {
+    const db = getDb();
+    countRows = db.prepare("SELECT status, COUNT(*) AS n FROM orders GROUP BY status").all() as { status: string; n: number }[];
+  }
   const countOf = (s: string) => countRows.find((r) => r.status === s)?.n ?? 0;
   const totalAll = countRows.reduce((sum, r) => sum + r.n, 0);
 
-  const orders = listOrders({ status: statusFilter, search: q || undefined, limit: 150 });
+  const orders = await listOrders({ status: statusFilter, search: q || undefined, limit: 150 });
   const redirectTo = statusFilter === "todos" ? "/panel/pedidos" : `/panel/pedidos?status=${statusFilter}`;
 
   return (

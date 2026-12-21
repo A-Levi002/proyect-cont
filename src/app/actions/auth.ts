@@ -2,26 +2,23 @@
 
 import { redirect } from "next/navigation";
 import { getUserByEmail, createSession, setSessionCookie, revokeCurrentSession, audit } from "@/lib/auth";
-import { verifyPasswordSync } from "@/lib/password";
+import { verifyPassword } from "@/lib/password";
 import { flash } from "@/lib/flash";
 import { str } from "@/lib/form";
 
 export async function loginAction(form: FormData) {
   const email = str(form, "email").toLowerCase();
   const password = str(form, "password");
-  if (!email || !password) flash("/panel/ingresar", "err", "Ingresá tu correo y contraseña.");
 
-  const user = getUserByEmail(email);
-  if (!user || !verifyPasswordSync(password, user.password_hash)) {
+  const user = await getUserByEmail(email);
+  if (!user || !user.active || !verifyPassword(password, user.password_hash)) {
     flash("/panel/ingresar", "err", "Correo o contraseña incorrectos.");
   }
-  if (!user.active) {
-    flash("/panel/ingresar", "err", "Tu usuario está desactivado. Hablá con el administrador.");
-  }
 
-  const token = createSession(user.id);
+  const validUser = user!;
+  const token = await createSession(validUser.id);
   await setSessionCookie(token);
-  audit(user.id, "auth.login", "user", user.id, "Inicio de sesión");
+  await audit(validUser.id, "auth.login", "user", validUser.id, "Inicio de sesión");
   redirect("/panel");
 }
 

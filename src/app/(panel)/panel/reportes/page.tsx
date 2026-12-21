@@ -27,7 +27,7 @@ export default async function ReportesPage({
   let to = sp.to && DATE_RE.test(sp.to) ? sp.to : todayBolivia();
   if (from > to) [from, to] = [to, from];
 
-  const summary = getFinanceSummary(from, to);
+  const summary = await getFinanceSummary(from, to);
   const exportQuery = `from=${from}&to=${to}`;
 
   return (

@@ -34,7 +34,7 @@ export async function createUserAction(form: FormData) {
         "INSERT INTO users (name, email, password_hash, role, active, created_at) VALUES (?,?,?,?,1,?)"
       )
       .run(name, email, hashPasswordSync(password), role, new Date().toISOString());
-    audit(actor.id, "usuario.crear", "user", Number(info.lastInsertRowid), `${name} <${email}> ${role}`);
+    await audit(actor.id, "usuario.crear", "user", Number(info.lastInsertRowid), `${name} <${email}> ${role}`);
   } catch (error) {
     flash("/panel/empleados", "err", errorMessage(error));
   }
@@ -46,7 +46,7 @@ export async function toggleUserAction(form: FormData) {
   const actor = await requireActionUser(["admin", "dueno"]);
   const id = int(form, "id");
   if (id === actor.id) flash("/panel/empleados", "err", "No podés desactivar tu propio usuario.");
-  const target = getUserById(id);
+  const target = await getUserById(id);
   if (!target) flash("/panel/empleados", "err", "El usuario no existe.");
   if (actor.role === "admin" && target.role !== "empleado") {
     flash("/panel/empleados", "err", "Un administrador solo puede gestionar empleados.");
@@ -56,8 +56,8 @@ export async function toggleUserAction(form: FormData) {
   }
 
   getDb().prepare("UPDATE users SET active = ? WHERE id = ?").run(target.active ? 0 : 1, id);
-  if (target.active) revokeUserSessions(id);
-  audit(actor.id, "usuario.toggle", "user", id, `${target.name}: ${target.active ? "desactivado" : "activado"}`);
+  if (target.active) await revokeUserSessions(id);
+  await audit(actor.id, "usuario.toggle", "user", id, `${target.name}: ${target.active ? "desactivado" : "activado"}`);
   revalidatePath("/panel/empleados");
   flash("/panel/empleados", "ok", target.active ? "Usuario desactivado." : "Usuario activado.");
 }
@@ -67,7 +67,7 @@ export async function resetPasswordAction(form: FormData) {
   const id = int(form, "id");
   const password = str(form, "password");
   if (password.length < 6) flash("/panel/empleados", "err", "La contraseña debe tener al menos 6 caracteres.");
-  const target = getUserById(id);
+  const target = await getUserById(id);
   if (!target) flash("/panel/empleados", "err", "El usuario no existe.");
   if (actor.role === "admin" && target.role !== "empleado") {
     flash("/panel/empleados", "err", "Un administrador solo puede resetear empleados.");
@@ -77,8 +77,8 @@ export async function resetPasswordAction(form: FormData) {
   }
 
   getDb().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPasswordSync(password), id);
-  revokeUserSessions(id);
-  audit(actor.id, "usuario.password", "user", id, target.email);
+  await revokeUserSessions(id);
+  await audit(actor.id, "usuario.password", "user", id, target.email);
   revalidatePath("/panel/empleados");
   flash("/panel/empleados", "ok", `Contraseña de ${target.name} actualizada.`);
 }
@@ -91,14 +91,14 @@ export async function changeOwnPasswordAction(form: FormData) {
 
   if (next.length < 6) flash("/panel/ajustes", "err", "La nueva contraseña debe tener al menos 6 caracteres.");
   if (next !== confirm) flash("/panel/ajustes", "err", "Las contraseñas nuevas no coinciden.");
-  const row = getUserById(user.id);
+  const row = await getUserById(user.id);
   if (!row || !verifyPasswordSync(current, row.password_hash)) {
     flash("/panel/ajustes", "err", "La contraseña actual es incorrecta.");
   }
 
   getDb().prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPasswordSync(next), user.id);
-  revokeUserSessions(user.id);
-  audit(user.id, "usuario.cambiar_password", "user", user.id, "Cambio de contraseña propio");
+  await revokeUserSessions(user.id);
+  await audit(user.id, "usuario.cambiar_password", "user", user.id, "Cambio de contraseña propio");
   flash("/panel/ingresar", "ok", "Contraseña actualizada. Volvé a iniciar sesión.");
 }
 

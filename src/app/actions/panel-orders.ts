@@ -25,7 +25,7 @@ export async function createCounterOrderAction(form: FormData) {
   if (customerName.length < 2) flash("/panel/pedidos/nuevo", "err", "Ingresá el nombre del cliente.");
 
   try {
-    const result = createOrder(
+    const result = await createOrder(
       {
         items,
         customerName,
@@ -57,7 +57,7 @@ export async function setOrderStatusAction(form: FormData) {
 
   if (!ORDER_STATUSES.includes(status)) flash(destination, "err", "Estado inválido.");
   try {
-    updateOrderStatus(orderId, status, user.id, str(form, "note"));
+    await updateOrderStatus(orderId, status, user.id, str(form, "note"));
   } catch (error) {
     flash(destination, "err", errorMessage(error));
   }
@@ -73,7 +73,7 @@ export async function markOrderPaidAction(form: FormData) {
   const paid = bool(form, "paid");
   const destination = backTo(form);
   try {
-    setOrderPaid(orderId, paid, user.id);
+    await setOrderPaid(orderId, paid, user.id);
   } catch (error) {
     flash(destination, "err", errorMessage(error));
   }
@@ -87,7 +87,7 @@ export async function cancelOrderAction(form: FormData) {
   const orderId = int(form, "orderId");
   const destination = backTo(form);
   try {
-    updateOrderStatus(orderId, "cancelado", user.id, str(form, "note", "Pedido cancelado"));
+    await updateOrderStatus(orderId, "cancelado", user.id, str(form, "note", "Pedido cancelado"));
   } catch (error) {
     flash(destination, "err", errorMessage(error));
   }

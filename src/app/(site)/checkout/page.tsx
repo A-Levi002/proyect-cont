@@ -7,8 +7,8 @@ import { ArrowLeft } from "@/components/icons";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Finalizar pedido" };
 
-export default function CheckoutPage() {
-  const deliveryFeeCents = getDeliveryFeeCents();
+export default async function CheckoutPage() {
+  const deliveryFeeCents = await getDeliveryFeeCents();
   return (
     <div className="checkout-page">
       <div className="container">
