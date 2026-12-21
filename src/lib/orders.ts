@@ -1,6 +1,7 @@
 import { randomInt } from "node:crypto";
 import { getDb } from "./db";
 import { hasSupabase, getSupabase } from "./supabase";
+import { ensureSupabaseSeed } from "./supabase-seed";
 import { audit } from "./auth";
 import {
   NEW_ORDER_ALPHABET,
@@ -98,6 +99,7 @@ export async function getDeliveryFeeCents(): Promise<number> {
 
 export async function getBusinessSettings(): Promise<Record<string, string>> {
   if (hasSupabase()) {
+    await ensureSupabaseSeed();
     const { data } = await getSupabase().from("settings").select("key,value");
     return Object.fromEntries(((data || []) as any[]).map((r) => [r.key, String(r.value)]));
   }

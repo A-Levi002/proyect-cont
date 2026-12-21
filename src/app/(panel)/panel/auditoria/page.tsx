@@ -68,7 +68,7 @@ export default async function AuditoriaPage({
 }) {
   await requirePageUser(["dueno"]);
   const sp = await searchParams;
-  const db = getDb();
+  const { hasSupabase, getSupabase } = await import("@/lib/supabase");
 
   const q = (sp.q || "").trim();
   const actionFilter = (sp.action || "").trim();
@@ -78,44 +78,49 @@ export default async function AuditoriaPage({
   const to = sp.to && DATE_RE.test(sp.to) ? sp.to : todayBolivia();
   const page = Math.max(1, parseInt(sp.page || "1", 10) || 1);
 
-  const clauses: string[] = ["a.created_at >= ?", "a.created_at < ?"];
-  const params: (string | number)[] = [`${from}T04:00:00.000Z`, `${to}T04:00:00.000Z`];
+  let rows: AuditRow[] = [];
+  let total = 0;
+  let actionOptions: { action: string }[] = [];
 
-  if (actionFilter) {
-    clauses.push("a.action = ?");
-    params.push(actionFilter);
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const fromIso = `${from}T04:00:00.000Z`;
+    const toIso = `${to}T04:00:00.000Z`;
+    let qy = sb.from("audit_log").select("*, users(name,role)").gte("created_at", fromIso).lt("created_at", toIso).order("id", {ascending:false}).limit(500);
+    if (actionFilter) qy = qy.eq("action", actionFilter);
+    const { data } = await qy;
+    let all = ((data||[]) as any[]).map((a:any)=>({ ...a, user_name: a.users?.name ?? null, user_role: a.users?.role ?? null }));
+    if (q) {
+      const qq = q.toLowerCase();
+      all = all.filter((a:any)=>[a.detail,a.entity,a.entity_id,a.user_name,a.action].some(v=>String(v||"").toLowerCase().includes(qq)));
+    }
+    actionOptions = Array.from(new Set(all.map((a:any)=>a.action))).sort().map(action=>({action}));
+    total = all.length;
+    const totalPagesCalc = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    const currentPageCalc = Math.min(page, totalPagesCalc);
+    const offsetCalc = (currentPageCalc - 1) * PAGE_SIZE;
+    rows = all.slice(offsetCalc, offsetCalc + PAGE_SIZE) as any;
+    // expose for below
+    (globalThis as any).__auditTotalPages = totalPagesCalc;
+    (globalThis as any).__auditCurrentPage = currentPageCalc;
+  } else {
+    const db = getDb();
+    const clauses: string[] = ["a.created_at >= ?", "a.created_at < ?"];
+    const params: (string | number)[] = [`${from}T04:00:00.000Z`, `${to}T04:00:00.000Z`];
+    if (actionFilter) { clauses.push("a.action = ?"); params.push(actionFilter); }
+    if (q) { clauses.push("(a.detail LIKE ? OR a.entity LIKE ? OR a.entity_id LIKE ? OR u.name LIKE ? OR a.action LIKE ?)"); const like = `%${q}%`; params.push(like, like, like, like, like); }
+    const where = `WHERE ${clauses.join(" AND ")}`;
+    total = (db.prepare(`SELECT COUNT(*) AS n FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ${where}`).get(...params) as { n: number }).n;
+    const totalPagesCalc = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    const currentPageCalc = Math.min(page, totalPagesCalc);
+    const offsetCalc = (currentPageCalc - 1) * PAGE_SIZE;
+    rows = db.prepare(`SELECT a.*, u.name AS user_name, u.role AS user_role FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ${where} ORDER BY a.id DESC LIMIT ${PAGE_SIZE} OFFSET ${offsetCalc}`).all(...params) as AuditRow[];
+    actionOptions = db.prepare("SELECT DISTINCT action FROM audit_log ORDER BY action").all() as { action: string }[];
+    (globalThis as any).__auditTotalPages = totalPagesCalc;
+    (globalThis as any).__auditCurrentPage = currentPageCalc;
   }
-  if (q) {
-    clauses.push("(a.detail LIKE ? OR a.entity LIKE ? OR a.entity_id LIKE ? OR u.name LIKE ? OR a.action LIKE ?)");
-    const like = `%${q}%`;
-    params.push(like, like, like, like, like);
-  }
-  const where = `WHERE ${clauses.join(" AND ")}`;
-
-  const total = (
-    db
-      .prepare(
-        `SELECT COUNT(*) AS n FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ${where}`
-      )
-      .get(...params) as { n: number }
-  ).n;
-
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const currentPage = Math.min(page, totalPages);
-  const offset = (currentPage - 1) * PAGE_SIZE;
-
-  const rows = db
-    .prepare(
-      `SELECT a.*, u.name AS user_name, u.role AS user_role
-       FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
-       ${where}
-       ORDER BY a.id DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}`
-    )
-    .all(...params) as AuditRow[];
-
-  const actionOptions = db
-    .prepare("SELECT DISTINCT action FROM audit_log ORDER BY action")
-    .all() as { action: string }[];
+  const totalPages = (globalThis as any).__auditTotalPages || Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const currentPage = (globalThis as any).__auditCurrentPage || 1;
 
   const queryBase = new URLSearchParams();
   if (q) queryBase.set("q", q);

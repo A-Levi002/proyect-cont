@@ -52,25 +52,33 @@ export default async function InventarioPage({
   const user = await requirePageUser(["admin", "dueno"]);
   const sp = await searchParams;
   const isOwner = user.role === "dueno";
-  const db = getDb();
-
-  const items = db
-    .prepare("SELECT * FROM inventory_items ORDER BY active DESC, name")
-    .all() as InventoryRow[];
-  const active = items.filter((i) => i.active === 1);
-  const lowStock = active.filter((i) => i.stock <= i.min_stock);
-  const outOfStock = active.filter((i) => i.stock <= 0);
-  const stockValue = active.reduce((sum, i) => sum + i.stock * i.cost_cents, 0);
-
-  const movements = db
-    .prepare(
-      `SELECT m.*, i.name AS item_name, i.unit AS unit, u.name AS user_name
+  const { hasSupabase, getSupabase } = await import("@/lib/supabase");
+  let items: InventoryRow[] = [];
+  let movements: MovementRow[] = [];
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const { data } = await sb.from("inventory_items").select("*").order("active", {ascending:false}).order("name");
+    items = (data || []) as any;
+    const { data: movs } = await sb.from("inventory_movements").select("*, inventory_items(name,unit), users(name)").order("id",{ascending:false}).limit(25);
+    movements = ((movs||[]) as any[]).map((m:any)=>({
+      ...m,
+      item_name: m.inventory_items?.name ?? null,
+      unit: m.inventory_items?.unit ?? null,
+      user_name: m.users?.name ?? null,
+    }));
+  } else {
+    const db = getDb();
+    items = db.prepare("SELECT * FROM inventory_items ORDER BY active DESC, name").all() as InventoryRow[];
+    movements = db.prepare(`SELECT m.*, i.name AS item_name, i.unit AS unit, u.name AS user_name
        FROM inventory_movements m
        LEFT JOIN inventory_items i ON i.id = m.item_id
        LEFT JOIN users u ON u.id = m.user_id
-       ORDER BY m.id DESC LIMIT 25`
-    )
-    .all() as MovementRow[];
+       ORDER BY m.id DESC LIMIT 25`).all() as MovementRow[];
+  }
+  const active = items.filter((i) => i.active === 1);
+  const lowStock = active.filter((i) => i.stock <= i.min_stock);
+  const outOfStock = active.filter((i) => i.stock <= 0);
+  const stockValue = active.reduce((sum, i) => sum + Number(i.stock) * Number(i.cost_cents), 0);
 
   return (
     <>

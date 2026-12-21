@@ -34,17 +34,30 @@ export default async function EmpleadosPage({
   const actor = await requirePageUser(["admin", "dueno"]);
   const sp = await searchParams;
   const isOwner = actor.role === "dueno";
-  const db = getDb();
-
-  const users = db
-    .prepare(
-      `SELECT u.id, u.name, u.email, u.role, u.active, u.created_at,
+  const { hasSupabase, getSupabase } = await import("@/lib/supabase");
+  let users: UserListRow[] = [];
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const nowIso = new Date().toISOString();
+    const [{ data: us }, { data: sess }, { data: logs }] = await Promise.all([
+      sb.from("users").select("id,name,email,role,active,created_at"),
+      sb.from("sessions").select("user_id,expires_at").gt("expires_at", nowIso),
+      sb.from("audit_log").select("user_id,created_at,action").eq("action","auth.login"),
+    ]);
+    const online = new Set(((sess||[]) as any[]).map(s=>s.user_id));
+    const lastLogin = new Map<number,string>();
+    for (const l of (logs||[]) as any[]) { const prev = lastLogin.get(l.user_id); if (!prev || l.created_at > prev) lastLogin.set(l.user_id, l.created_at); }
+    users = ((us||[]) as any[]).map(u=>({ ...u, last_login: lastLogin.get(u.id) ?? null, is_online: online.has(u.id) ? 1 : 0 }));
+    const order: any = {dueno:0, admin:1, empleado:2};
+    users.sort((a,b)=>(order[a.role]??9)-(order[b.role]??9) || a.name.localeCompare(b.name));
+  } else {
+    const db = getDb();
+    users = db.prepare(`SELECT u.id, u.name, u.email, u.role, u.active, u.created_at,
               (SELECT MAX(a.created_at) FROM audit_log a WHERE a.user_id = u.id AND a.action = 'auth.login') AS last_login,
               (SELECT CASE WHEN COUNT(*) > 0 THEN 1 ELSE 0 END FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS is_online
        FROM users u
-       ORDER BY CASE u.role WHEN 'dueno' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.name`
-    )
-    .all(new Date().toISOString()) as UserListRow[];
+       ORDER BY CASE u.role WHEN 'dueno' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.name`).all(new Date().toISOString()) as UserListRow[];
+  }
 
   const activeCount = users.filter((u) => u.active === 1).length;
   const adminCount = users.filter((u) => u.role === "admin").length;

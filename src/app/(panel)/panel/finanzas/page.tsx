@@ -60,23 +60,20 @@ export default async function FinanzasPage({
   if (from > to) [from, to] = [to, from];
 
   const summary = await getFinanceSummary(from, to);
-  const db = getDb();
   const deliveryFee = await getDeliveryFeeCents();
+  const { hasSupabase, getSupabase } = await import("@/lib/supabase");
 
-  const expenses = db
-    .prepare(
-      `SELECT e.*, u.name AS user_name FROM expenses e
+  let expenses: { id: number; category: string; amount_cents: number; description: string; spent_at: string; user_name: string | null; }[] = [];
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    const { data } = await sb.from("expenses").select("*, users(name)").gte("spent_at", from).lte("spent_at", to).order("spent_at",{ascending:false}).order("id",{ascending:false});
+    expenses = ((data||[]) as any[]).map((e:any)=>({ ...e, user_name: e.users?.name ?? null }));
+  } else {
+    const db = getDb();
+    expenses = db.prepare(`SELECT e.*, u.name AS user_name FROM expenses e
        LEFT JOIN users u ON u.id = e.user_id
-       WHERE e.spent_at >= ? AND e.spent_at <= ? ORDER BY e.spent_at DESC, e.id DESC`
-    )
-    .all(from, to) as {
-    id: number;
-    category: string;
-    amount_cents: number;
-    description: string;
-    spent_at: string;
-    user_name: string | null;
-  }[];
+       WHERE e.spent_at >= ? AND e.spent_at <= ? ORDER BY e.spent_at DESC, e.id DESC`).all(from, to) as any;
+  }
 
   const quickRanges = [
     { label: "Hoy", from: todayBolivia(), to: todayBolivia() },

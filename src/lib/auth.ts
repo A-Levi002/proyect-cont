@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { createHash, randomBytes } from "node:crypto";
 import { getDb } from "./db";
 import { getSupabase, hasSupabase } from "./supabase";
+import { ensureSupabaseSeed } from "./supabase-seed";
 import type { Role } from "./constants";
 
 const COOKIE_NAME = "polleria_session";
@@ -144,6 +145,7 @@ export async function revokeUserSessions(userId: number) {
 export async function getUserByEmail(email: string): Promise<UserRow | undefined> {
   const mail = email.trim().toLowerCase();
   if (hasSupabase()) {
+    await ensureSupabaseSeed();
     const { data } = await getSupabase().from("users").select("*").eq("email", mail).maybeSingle();
     return (data as UserRow) ?? undefined;
   }
