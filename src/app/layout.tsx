@@ -11,7 +11,11 @@ export const metadata: Metadata = {
   },
   description:
     "Pollo a la broaster recién hecho en Cochabamba. Pollos El Dorado: pedidos para llevar y atención en local. Av. Reducto, entre Loa y Cochabamba.",
-  icons: { icon: "/img/favicon.svg" },
+  icons: {
+    icon: "/img/logo-pollo.jpg",
+    shortcut: "/img/logo-pollo.jpg",
+    apple: "/img/logo-pollo.jpg",
+  },
 };
 
 export const viewport: Viewport = {
