@@ -64,6 +64,6 @@ export async function GET(request: Request) {
     }
   }
 
-  const csv = [headers.join(";"), ...rows.map((r) => headers.map((h) => csvCell(r[h] ?? Object.values(r)[headers.indexOf(h)])).join(";"))].join("\n");
+  const csv = [headers.join(";"), ...rows.map((r) => { const vals = Object.values(r); return headers.map((_, i) => csvCell(vals[i] ?? "")).join(";"); })].join("\n");
   return new NextResponse("\uFEFF" + csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${filename}"` } });
 }

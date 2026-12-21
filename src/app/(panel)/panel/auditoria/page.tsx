@@ -81,12 +81,16 @@ export default async function AuditoriaPage({
   let rows: AuditRow[] = [];
   let total = 0;
   let actionOptions: { action: string }[] = [];
+  let totalPages = 1;
+  let currentPage = 1;
 
   if (hasSupabase()) {
     const sb = getSupabase();
-    const fromIso = `${from}T04:00:00.000Z`;
-    const toIso = `${to}T04:00:00.000Z`;
-    let qy = sb.from("audit_log").select("*, users(name,role)").gte("created_at", fromIso).lt("created_at", toIso).order("id", {ascending:false}).limit(500);
+    // use a wide date window end (add 1 day) for safety
+    const fromIso = `${from}T00:00:00.000Z`;
+    const toEnd = new Date(`${to}T00:00:00.000Z`); toEnd.setUTCDate(toEnd.getUTCDate()+1);
+    const toIso = toEnd.toISOString();
+    let qy = sb.from("audit_log").select("*, users(name,role)").gte("created_at", fromIso).lt("created_at", toIso).order("id", {ascending:false}).limit(1000);
     if (actionFilter) qy = qy.eq("action", actionFilter);
     const { data } = await qy;
     let all = ((data||[]) as any[]).map((a:any)=>({ ...a, user_name: a.users?.name ?? null, user_role: a.users?.role ?? null }));
@@ -96,31 +100,24 @@ export default async function AuditoriaPage({
     }
     actionOptions = Array.from(new Set(all.map((a:any)=>a.action))).sort().map(action=>({action}));
     total = all.length;
-    const totalPagesCalc = Math.max(1, Math.ceil(total / PAGE_SIZE));
-    const currentPageCalc = Math.min(page, totalPagesCalc);
-    const offsetCalc = (currentPageCalc - 1) * PAGE_SIZE;
-    rows = all.slice(offsetCalc, offsetCalc + PAGE_SIZE) as any;
-    // expose for below
-    (globalThis as any).__auditTotalPages = totalPagesCalc;
-    (globalThis as any).__auditCurrentPage = currentPageCalc;
+    totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    currentPage = Math.min(page, totalPages);
+    const offset = (currentPage - 1) * PAGE_SIZE;
+    rows = all.slice(offset, offset + PAGE_SIZE) as any;
   } else {
     const db = getDb();
     const clauses: string[] = ["a.created_at >= ?", "a.created_at < ?"];
-    const params: (string | number)[] = [`${from}T04:00:00.000Z`, `${to}T04:00:00.000Z`];
+    const params: (string | number)[] = [`${from}T00:00:00.000Z`, (()=>{const d=new Date(`${to}T00:00:00.000Z`); d.setUTCDate(d.getUTCDate()+1); return d.toISOString();})()];
     if (actionFilter) { clauses.push("a.action = ?"); params.push(actionFilter); }
     if (q) { clauses.push("(a.detail LIKE ? OR a.entity LIKE ? OR a.entity_id LIKE ? OR u.name LIKE ? OR a.action LIKE ?)"); const like = `%${q}%`; params.push(like, like, like, like, like); }
     const where = `WHERE ${clauses.join(" AND ")}`;
     total = (db.prepare(`SELECT COUNT(*) AS n FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ${where}`).get(...params) as { n: number }).n;
-    const totalPagesCalc = Math.max(1, Math.ceil(total / PAGE_SIZE));
-    const currentPageCalc = Math.min(page, totalPagesCalc);
-    const offsetCalc = (currentPageCalc - 1) * PAGE_SIZE;
-    rows = db.prepare(`SELECT a.*, u.name AS user_name, u.role AS user_role FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ${where} ORDER BY a.id DESC LIMIT ${PAGE_SIZE} OFFSET ${offsetCalc}`).all(...params) as AuditRow[];
+    totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    currentPage = Math.min(page, totalPages);
+    const offset = (currentPage - 1) * PAGE_SIZE;
+    rows = db.prepare(`SELECT a.*, u.name AS user_name, u.role AS user_role FROM audit_log a LEFT JOIN users u ON u.id = a.user_id ${where} ORDER BY a.id DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}`).all(...params) as AuditRow[];
     actionOptions = db.prepare("SELECT DISTINCT action FROM audit_log ORDER BY action").all() as { action: string }[];
-    (globalThis as any).__auditTotalPages = totalPagesCalc;
-    (globalThis as any).__auditCurrentPage = currentPageCalc;
   }
-  const totalPages = (globalThis as any).__auditTotalPages || Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const currentPage = (globalThis as any).__auditCurrentPage || 1;
 
   const queryBase = new URLSearchParams();
   if (q) queryBase.set("q", q);

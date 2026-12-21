@@ -23,53 +23,44 @@ export default async function CajaPage({
   const user = await requirePageUser();
   if (user.role === "empleado" || user.role === "admin" || user.role === "dueno") redirect("/panel?err=No+tienes+permiso+para+acceder+a+caja");
   const sp = await searchParams;
-  const db = getDb();
   const openSession = await getActiveCashSession();
   const summary = openSession ? await cashSessionSummary(openSession.id) : null;
   const expected = openSession && summary
     ? openSession.opening_cents + summary.cashSalesCents + summary.ingresosCents - summary.egresosCents
     : 0;
   const isManager = user.role === "admin" || user.role === "dueno";
+  const { hasSupabase, getSupabase } = await import("@/lib/supabase");
 
-  const movements = openSession
-    ? (db
-        .prepare(
-          `SELECT m.*, u.name AS user_name FROM cash_movements m
-           LEFT JOIN users u ON u.id = m.user_id
-           WHERE m.session_id = ? ORDER BY m.id DESC`
-        )
-        .all(openSession.id) as {
-        id: number;
-        type: string;
-        amount_cents: number;
-        concept: string;
-        created_at: string;
-        user_name: string | null;
-      }[])
-    : [];
+  let movements: { id: number; type: string; amount_cents: number; concept: string; created_at: string; user_name: string | null; }[] = [];
+  let closedSessions: { id: number; opening_cents: number; closing_cents: number | null; expected_cents: number | null; difference_cents: number | null; opened_at: string; closed_at: string | null; opened_name: string | null; }[] = [];
+  let expenses: { id: number; category: string; amount_cents: number; description: string; spent_at: string }[] = [];
 
-  const closedSessions = db
-    .prepare(
-      `SELECT s.*, u.name AS opened_name FROM cash_sessions s
-       LEFT JOIN users u ON u.id = s.opened_by
-       WHERE s.status = 'cerrada' ORDER BY s.id DESC LIMIT 8`
-    )
-    .all() as {
-    id: number;
-    opening_cents: number;
-    closing_cents: number | null;
-    expected_cents: number | null;
-    difference_cents: number | null;
-    opened_at: string;
-    closed_at: string | null;
-    opened_name: string | null;
-  }[];
-
-  const expenses = isManager
-    ? (db
-        .prepare("SELECT * FROM expenses ORDER BY spent_at DESC, id DESC LIMIT 6")
-        .all() as { id: number; category: string; amount_cents: number; description: string; spent_at: string }[])
-    : [];
+  if (hasSupabase()) {
+    const sb = getSupabase();
+    if (openSession) {
+      const { data } = await sb.from("cash_movements").select("id,type,amount_cents,concept,created_at,user_id").eq("session_id", openSession.id).order("id",{ascending:false});
+      const rows = (data||[]) as any[];
+      const userIds = [...new Set(rows.map(r=>r.user_id).filter(Boolean))];
+      let nameMap = new Map<number,string>();
+      if (userIds.length) { const { data: us } = await sb.from("users").select("id,name").in("id", userIds); nameMap = new Map(((us||[]) as any[]).map(u=>[u.id,u.name])); }
+      movements = rows.map(r=>({ ...r, user_name: r.user_id ? (nameMap.get(r.user_id) ?? null) : null }));
+    }
+    const { data: cs } = await sb.from("cash_sessions").select("id,opening_cents,closing_cents,expected_cents,difference_cents,opened_at,closed_at,opened_by").eq("status","cerrada").order("id",{ascending:false}).limit(8);
+    const csRows = (cs||[]) as any[];
+    const openerIds = [...new Set(csRows.map(r=>r.opened_by).filter(Boolean))];
+    let openerMap = new Map<number,string>();
+    if (openerIds.length) { const { data: us } = await sb.from("users").select("id,name").in("id", openerIds); openerMap = new Map(((us||[]) as any[]).map(u=>[u.id,u.name])); }
+    closedSessions = csRows.map(r=>({ ...r, opened_name: r.opened_by ? (openerMap.get(r.opened_by) ?? null) : null }));
+    if (isManager) {
+      const { data: ex } = await sb.from("expenses").select("id,category,amount_cents,description,spent_at").order("spent_at",{ascending:false}).order("id",{ascending:false}).limit(6);
+      expenses = (ex||[]) as any[];
+    }
+  } else {
+    const db = getDb();
+    movements = openSession ? (db.prepare(`SELECT m.*, u.name AS user_name FROM cash_movements m LEFT JOIN users u ON u.id = m.user_id WHERE m.session_id = ? ORDER BY m.id DESC`).all(openSession.id) as any[]) : [];
+    closedSessions = db.prepare(`SELECT s.*, u.name AS opened_name FROM cash_sessions s LEFT JOIN users u ON u.id = s.opened_by WHERE s.status = 'cerrada' ORDER BY s.id DESC LIMIT 8`).all() as any[];
+    expenses = isManager ? (db.prepare("SELECT * FROM expenses ORDER BY spent_at DESC, id DESC LIMIT 6").all() as any[]) : [];
+  }
 
   return (
     <>
