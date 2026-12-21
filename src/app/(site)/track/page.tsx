@@ -130,7 +130,7 @@ export default async function TrackPage({
                     const meta = STEP_META[step];
                     const done = currentIndex > index || data.order.status === "entregado";
                     const current = currentIndex === index && data.order.status !== "entregado";
-                    const event = data.events.find((e) => e.status === step);
+                    const event = data.events.find((e: any) => e.status === step);
                     return (
                       <div
                         key={step}
@@ -204,7 +204,7 @@ export default async function TrackPage({
                   Tu pedido
                 </h2>
                 <ul className="track-items">
-                  {data.items.map((item) => (
+                  {data.items.map((item: any) => (
                     <li key={item.id}>
                       <span>
                         {item.qty} × {item.name}
@@ -245,7 +245,7 @@ export default async function TrackPage({
                   Historial del pedido
                 </h2>
                 <ul className="track-events">
-                  {data.events.map((event) => (
+                  {data.events.map((event: any) => (
                     <li key={event.id}>
                       <span>{event.note || event.status}</span>
                       <span>{formatDateTimeBo(event.created_at)}</span>

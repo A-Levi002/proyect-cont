@@ -1,17 +1,26 @@
-import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
 import { hashPasswordSync } from "./password";
 import { addDays, dayStartUTC, todayBolivia } from "./dates";
+import { hasSupabase } from "./supabase";
+
+type SqliteDb = any;
 
 const dbPath = process.env.DATABASE_PATH || path.join(process.cwd(), "data", "polleria.db");
 
 declare global {
   // eslint-disable-next-line no-var
-  var __polleriaDb: Database.Database | undefined;
+  var __polleriaDb: SqliteDb | undefined;
 }
 
-function createConnection(): Database.Database {
+function getDatabaseCtor(): any {
+  // Lazy require so Vercel/Supabase mode doesn't need the native module at import time.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  return require("better-sqlite3");
+}
+
+function createConnection(): SqliteDb {
+  const Database = getDatabaseCtor();
   const dir = path.dirname(dbPath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
   const conn = new Database(dbPath);
@@ -20,7 +29,12 @@ function createConnection(): Database.Database {
   return conn;
 }
 
-export function getDb(): Database.Database {
+export function getDb(): SqliteDb {
+  if (hasSupabase()) {
+    // En modo Supabase no deberíamos usar SQLite. Si algún módulo legacy lo llama,
+    // lanzamos error claro en lugar de romper con binario nativo.
+    throw new Error("DB SQLite no disponible en modo Supabase. Usa las funciones async de la capa de datos.");
+  }
   if (!global.__polleriaDb) {
     global.__polleriaDb = createConnection();
     ensureSchema(global.__polleriaDb);
@@ -28,8 +42,7 @@ export function getDb(): Database.Database {
   }
   return global.__polleriaDb;
 }
-
-function ensureSchema(db: Database.Database) {
+function ensureSchema(db: SqliteDb) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -214,7 +227,7 @@ function ensureSchema(db: Database.Database) {
   `);
 }
 
-function seed(db: Database.Database) {
+function seed(db: SqliteDb) {
   seedSettings(db);
 
   const userCount = (db.prepare("SELECT COUNT(*) AS n FROM users").get() as { n: number }).n;
@@ -227,7 +240,7 @@ function seed(db: Database.Database) {
   if (orderCount === 0) seedDemoOrders(db);
 }
 
-function seedSettings(db: Database.Database) {
+function seedSettings(db: SqliteDb) {
   const defaults: Record<string, string> = {
     business_name: "Pollos El Dorado",
     phone: "4 000 0000",
@@ -251,7 +264,7 @@ function seedSettings(db: Database.Database) {
   tx();
 }
 
-function seedUsers(db: Database.Database) {
+function seedUsers(db: SqliteDb) {
   const now = new Date().toISOString();
   const users = [
     { name: "María Quispe", email: "dueno@polleria.bo", role: "dueno", password: "dueno123" },
@@ -281,7 +294,7 @@ type ProductSeed = {
 };
 
 
-function seedCatalog(db: Database.Database) {
+function seedCatalog(db: SqliteDb) {
   const puestos = [
     {
       slug: "economico",
@@ -454,7 +467,7 @@ function seedCatalog(db: Database.Database) {
 }
 
 
-function seedDemoOrders(db: Database.Database) {
+function seedDemoOrders(db: SqliteDb) {
   type SeedLine = { productId: number; name: string; category: string; qty: number; unit: number; cost: number };
   const products = db.prepare("SELECT * FROM products WHERE active = 1 ORDER BY sort ASC, id ASC").all() as {
     id: number; name: string; variant: string; size: string; category: string; price_cents: number; cost_cents: number;

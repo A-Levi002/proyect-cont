@@ -121,7 +121,7 @@ export default async function PedidoDetailPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {items.map((item) => (
+                  {items.map((item: any) => (
                     <tr key={item.id}>
                       <td>
                         <div className="cell-main">
@@ -171,7 +171,7 @@ export default async function PedidoDetailPage({
               <p className="muted">Sin eventos registrados.</p>
             ) : (
               <div className="timeline">
-                {events.map((event) => (
+                {events.map((event: any) => (
                   <div className="timeline-item" key={event.id}>
                     <strong>
                       {ORDER_STATUS_LABELS[event.status as OrderStatus] ?? event.status}
