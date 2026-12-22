@@ -75,7 +75,7 @@ export default async function InventarioPage({
        LEFT JOIN users u ON u.id = m.user_id
        ORDER BY m.id DESC LIMIT 25`).all() as MovementRow[];
   }
-  const active = items.filter((i) => i.active === 1);
+  const active = items.filter((i) => (i.active === 1 || i.active === true));
   const lowStock = active.filter((i) => i.stock <= i.min_stock);
   const outOfStock = active.filter((i) => i.stock <= 0);
   const stockValue = active.reduce((sum, i) => sum + Number(i.stock) * Number(i.cost_cents), 0);
@@ -150,7 +150,7 @@ export default async function InventarioPage({
         ) : (
           <div className="admin-list">
             {items.map((item) => {
-              const low = item.active === 1 && item.stock <= item.min_stock;
+              const low = (item.active === 1 || item.active === true) && item.stock <= item.min_stock;
               return (
                 <div className={`admin-row ${item.active ? "" : "inactive"}`} key={item.id}>
                   <div className="admin-row-main">
@@ -176,7 +176,7 @@ export default async function InventarioPage({
                     <div className="admin-row-actions">
                       <span
                         className={`status-badge ${
-                          item.active === 0
+                          !(item.active === 1 || item.active === true)
                             ? "status-cancelado"
                             : item.stock <= 0
                               ? "status-cancelado"
@@ -185,7 +185,7 @@ export default async function InventarioPage({
                                 : "status-entregado"
                         }`}
                       >
-                        {item.active === 0
+                        {!(item.active === 1 || item.active === true)
                           ? "Inactivo"
                           : item.stock <= 0
                             ? "Agotado"
@@ -239,7 +239,7 @@ export default async function InventarioPage({
                       )}
                       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                         <label className="checkbox-field">
-                          <input type="checkbox" name="active" value="1" defaultChecked={item.active === 1} />
+                          <input type="checkbox" name="active" value="1" defaultChecked={(item.active === 1 || item.active === true)} />
                           <span>Activo</span>
                         </label>
                         <button type="submit" className="btn btn-primary btn-sm">
@@ -248,7 +248,7 @@ export default async function InventarioPage({
                       </div>
                     </form>
 
-                    {item.active === 1 && (
+                    {(item.active === 1 || item.active === true) && (
                       <form
                         action={moveStockAction}
                         className="admin-row-fields"

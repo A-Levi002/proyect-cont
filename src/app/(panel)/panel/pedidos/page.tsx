@@ -59,7 +59,7 @@ export default async function PedidosPage({
   const countOf = (s: string) => countRows.find((r) => r.status === s)?.n ?? 0;
   const totalAll = countRows.reduce((sum, r) => sum + r.n, 0);
 
-  const orders = await listOrders({ status: statusFilter, search: q || undefined, limit: 150 });
+  const orders = await listOrders({ status: statusFilter === "todos" ? undefined : statusFilter, search: q || undefined, limit: 150 });
   const redirectTo = statusFilter === "todos" ? "/panel/pedidos" : `/panel/pedidos?status=${statusFilter}`;
 
   return (
@@ -175,33 +175,44 @@ export default async function PedidosPage({
                       <StatusBadge status={o.status} />
                     </td>
                     <td>
-                      <div className="actions-row">
-                        {isEmployee && next && !done && (
-                          <form action={setOrderStatusAction} className="inline-form">
-                            <input type="hidden" name="orderId" value={o.id} />
-                            <input type="hidden" name="status" value={next} />
-                            <input type="hidden" name="redirectTo" value={redirectTo} />
-                            <button type="submit" className="btn btn-primary btn-sm">
-                              {ORDER_STATUS_LABELS[next]}
-                            </button>
-                          </form>
-                        )}
-                        {isEmployee && !done && (
-                          <form action={cancelOrderAction} className="inline-form">
-                            <input type="hidden" name="orderId" value={o.id} />
-                            <input type="hidden" name="redirectTo" value={redirectTo} />
-                            <ConfirmButton
-                              message={`¿Cancelar el pedido ${o.code}? Esta acción no se puede deshacer.`}
-                              className="btn btn-outline btn-sm"
-                            >
-                              Cancelar pedido
-                            </ConfirmButton>
-                          </form>
-                        )}
-                        <Link href={`/panel/pedidos/${o.id}`} className="btn btn-ghost btn-sm">
-                          Ver detalle
-                        </Link>
-                      </div>
+                      {isEmployee ? (
+                        <details className="actions-menu">
+                          <summary>Acciones</summary>
+                          <div className="actions-menu-body">
+                            {next && !done && (
+                              <form action={setOrderStatusAction} className="inline-form">
+                                <input type="hidden" name="orderId" value={o.id} />
+                                <input type="hidden" name="status" value={next} />
+                                <input type="hidden" name="redirectTo" value={redirectTo} />
+                                <button type="submit" className="btn btn-primary btn-sm">
+                                  {ORDER_STATUS_LABELS[next]}
+                                </button>
+                              </form>
+                            )}
+                            {!done && (
+                              <form action={cancelOrderAction} className="inline-form">
+                                <input type="hidden" name="orderId" value={o.id} />
+                                <input type="hidden" name="redirectTo" value={redirectTo} />
+                                <ConfirmButton
+                                  message={`¿Cancelar el pedido ${o.code}? Esta acción no se puede deshacer.`}
+                                  className="btn btn-outline btn-sm"
+                                >
+                                  Cancelar pedido
+                                </ConfirmButton>
+                              </form>
+                            )}
+                            <Link href={`/panel/pedidos/${o.id}`} className="btn btn-ghost btn-sm">
+                              Ver detalle
+                            </Link>
+                          </div>
+                        </details>
+                      ) : (
+                        <div className="actions-row">
+                          <Link href={`/panel/pedidos/${o.id}`} className="btn btn-ghost btn-sm">
+                            Ver detalle
+                          </Link>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );

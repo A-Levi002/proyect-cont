@@ -59,7 +59,7 @@ export default async function EmpleadosPage({
        ORDER BY CASE u.role WHEN 'dueno' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.name`).all(new Date().toISOString()) as UserListRow[];
   }
 
-  const activeCount = users.filter((u) => u.active === 1).length;
+  const activeCount = users.filter((u) => (u.active === 1 || u.active === true)).length;
   const adminCount = users.filter((u) => u.role === "admin").length;
   const employeeCount = users.filter((u) => u.role === "empleado").length;
 
@@ -158,10 +158,10 @@ export default async function EmpleadosPage({
                     <span className={`badge-role role-${u.role}`}>{ROLE_LABELS[u.role]}</span>
                     <span
                       className={`status-badge ${
-                        u.active === 0 ? "status-cancelado" : u.is_online ? "status-entregado" : "status-listo"
+                        !(u.active === 1 || u.active === true) ? "status-cancelado" : u.is_online ? "status-entregado" : "status-listo"
                       }`}
                     >
-                      {u.active === 0 ? "Desactivado" : u.is_online ? "Con sesión" : "Activo"}
+                      {!(u.active === 1 || u.active === true) ? "Desactivado" : u.is_online ? "Con sesión" : "Activo"}
                     </span>
                     {canToggle && (
                       <form action={toggleUserAction} className="inline-form">

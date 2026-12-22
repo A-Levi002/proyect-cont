@@ -924,7 +924,7 @@ img, svg, video { max-width: 100%; }
 }
 @media (max-width: 420px) {
   .container { width: min(100% - 20px, 1180px); }
-  .btn { width: 100%; }
+  .hero-actions .btn, .cta-banner .btn, .track-form .btn { width: 100%; }
   .hero-actions { gap: 10px; }
   .product-card .product-body { padding: 14px; }
 }

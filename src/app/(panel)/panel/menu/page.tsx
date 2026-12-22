@@ -181,7 +181,7 @@ export default async function MenuAdminPage({
                       </label>
                       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
                         <label className="checkbox-field">
-                          <input type="checkbox" name="active" value="1" defaultChecked={p.active === 1} />
+                          <input type="checkbox" name="active" value="1" defaultChecked={(p.active === 1 || p.active === true)} />
                           <span>Activo</span>
                         </label>
                         <button type="submit" className="btn btn-primary btn-sm">

@@ -8,11 +8,13 @@ export function RevenueBars({
 }) {
   if (!data.length) return <p className="muted">Sin datos en el período.</p>;
   const max = Math.max(...data.map((d) => d.revenueCents), 1);
-  const compact = data.length > 16;
+  const compact = data.length > 12;
+  const veryCompact = data.length > 20;
   return (
     <div className="bars-chart" role="img" aria-label="Ventas por día">
       {data.map((d, index) => {
         const height = Math.max(2, Math.round((d.revenueCents / max) * 100));
+        const showLabel = !compact || (veryCompact ? index % 5 === 0 || index === data.length - 1 : index % 3 === 0 || index === data.length - 1);
         return (
           <div className="bar-col" key={d.date} title={`${formatDateBo(d.date)} · ${formatBs(d.revenueCents)} · ${d.ordersCount} pedidos`}>
             <div className="bar-track">
@@ -21,9 +23,7 @@ export function RevenueBars({
                 style={{ height: `${height}%` }}
               />
             </div>
-            {(!compact || index % 2 === 0 || index === data.length - 1) && (
-              <span className="bar-label">{formatDateBo(d.date).slice(0, 5)}</span>
-            )}
+            <span className="bar-label" style={{ visibility: showLabel ? "visible" : "hidden" }}>{formatDateBo(d.date).slice(0, 5)}</span>
           </div>
         );
       })}
